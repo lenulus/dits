@@ -2,6 +2,12 @@
 
 Base URL: `http://<host>:<port>` (default port 8484)
 
+If the server has an access token, every endpoint except health requires it and otherwise returns `401`:
+
+```bash
+curl -H "Authorization: Bearer $DITS_TOKEN" http://localhost:8484/api/v2/work
+```
+
 ---
 
 ## Health

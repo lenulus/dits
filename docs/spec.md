@@ -498,7 +498,11 @@ Set by the server's `--signature-mode`:
 - **reject**: a push fails as a whole if any event is unsigned, has an invalid signature, or comes from an actor whose key isn't registered. An actor registers by syncing once, so when moving a project to a new server, every actor must try a sync before events by all of them are accepted.
 - **ignore**: signatures aren't checked.
 
-### 10.4 Actor Registry
+### 10.4 Server Access
+
+A server can be given one shared access token. All endpoints except health then require `Authorization: Bearer <token>`. The token controls who can reach the server; it doesn't identify actors, which is what signatures are for.
+
+### 10.5 Actor Registry
 
 Clients send `actor_id` and `public_key` in sync requests. Server stores in `actors` table.
 

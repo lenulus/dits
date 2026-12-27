@@ -321,6 +321,16 @@ Pushes local events to server, pulls remote events, transfers missing blobs in b
 dits remote set <url>
 ```
 
+Changing the URL doesn't carry the access token over: run `dits remote set-token` again.
+
+### dits remote set-token
+
+```
+dits remote set-token [--clear]
+```
+
+Reads the server's access token from standard input and stores it in `.dits/remote-token.json`, readable only by you. It is sent only to the remote configured at the time. The `DITS_TOKEN` environment variable takes precedence and is sent to whichever server you sync with.
+
 ### dits remote show
 
 ```
@@ -390,5 +400,8 @@ dits-server [flags]
 | `--blobs` | `./blobs` | Blob storage directory |
 | `--project` | (required) | Project key |
 | `--signature-mode` | `warn` | `warn` logs events whose signature can't be verified, `reject` refuses them, `ignore` doesn't check |
+| `--token-file` | (none) | File holding an access token that clients must present. The `DITS_SERVER_TOKEN` environment variable works too. With neither, anyone who can reach the server can use it |
+
+The token is sent in plain text over `http://`. Put a TLS proxy in front of the server unless the network is trusted.
 
 Graceful shutdown on SIGINT/SIGTERM with 10-second drain timeout.

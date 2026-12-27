@@ -1,12 +1,15 @@
 package server
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +28,7 @@ type Server struct {
 	engine   *dsync.Engine
 	router   chi.Router
 	logger   *slog.Logger
+	token    string     // required as a bearer token if set; see SetAuthToken
 	syncLock sync.Mutex // serializes sync handlers; SQLite permits one writer
 }
 
@@ -39,6 +43,7 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RequestID)
+	r.Use(s.requireToken)
 
 	// v1 protocol endpoints (sync, blobs)
 	r.Post("/api/v1/sync", s.handleSync)
@@ -68,6 +73,28 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 // SetSignatureMode configures signature enforcement on the sync engine.
 func (s *Server) SetSignatureMode(mode string) {
 	s.engine.SetSignatureMode(mode)
+}
+
+// SetAuthToken makes every endpoint except health require "Authorization: Bearer
+// <token>". An empty token leaves the server open. Call it before serving.
+func (s *Server) SetAuthToken(token string) {
+	s.token = token
+}
+
+func (s *Server) requireToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.token != "" && r.URL.Path != "/api/v1/health" {
+			scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+			// Comparing hashes takes the same time whatever the token's length.
+			got, want := sha256.Sum256([]byte(given)), sha256.Sum256([]byte(s.token))
+			if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				s.jsonError(w, "missing or invalid access token", http.StatusUnauthorized)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

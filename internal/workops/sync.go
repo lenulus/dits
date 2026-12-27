@@ -59,7 +59,11 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 		req.PublicKey = proj.Identity.PublicKey
 	}
 
-	client := dsync.NewClient(serverURL)
+	token, err := proj.RemoteToken(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	client := dsync.NewClient(serverURL).WithToken(token)
 	resp, err := client.Sync(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
@@ -84,7 +88,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 
 	// Push blobs the server is missing.
 	if pushed := collectArtifactHashes(req.Events); len(pushed) > 0 {
-		missing, err := checkMissingBlobs(ctx, serverURL, pushed)
+		missing, err := checkMissingBlobs(ctx, client, pushed)
 		if err != nil {
 			return result, fmt.Errorf("checking blobs: %w", err)
 		}
@@ -93,7 +97,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 			if err != nil {
 				continue
 			}
-			if err := uploadBlob(ctx, serverURL, h, rc); err != nil {
+			if err := uploadBlob(ctx, client, h, rc); err != nil {
 				rc.Close()
 				return result, fmt.Errorf("uploading blob %s: %w", h, err)
 			}
@@ -109,7 +113,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 			if has {
 				continue
 			}
-			if err := downloadBlob(ctx, serverURL, h, proj.Blobs); err != nil {
+			if err := downloadBlob(ctx, client, h, proj.Blobs); err != nil {
 				w.Logger().WarnContext(ctx, "blob download failed (continuing)",
 					slog.String("hash", h),
 					slog.Any("err", err),
@@ -164,48 +168,35 @@ type blobCheckResp struct {
 	Missing []string `json:"missing"`
 }
 
-func checkMissingBlobs(_ context.Context, serverURL string, hashes []string) ([]string, error) {
-	body, _ := json.Marshal(blobCheckReq{Hashes: hashes})
-	resp, err := http.Post(serverURL+"/api/v1/blobs/check", "application/json", bytes.NewReader(body))
+func checkMissingBlobs(ctx context.Context, client *dsync.Client, hashes []string) ([]string, error) {
+	data, _ := json.Marshal(blobCheckReq{Hashes: hashes})
+	body, err := client.Do(ctx, http.MethodPost, "/api/v1/blobs/check", "application/json", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer body.Close()
 	var result blobCheckResp
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(body).Decode(&result); err != nil {
 		return nil, err
 	}
 	return result.Missing, nil
 }
 
-func uploadBlob(_ context.Context, serverURL, hash string, r io.Reader) error {
-	req, err := http.NewRequest(http.MethodPut, serverURL+"/api/v1/blobs/"+hash, r)
+func uploadBlob(ctx context.Context, client *dsync.Client, hash string, r io.Reader) error {
+	body, err := client.Do(ctx, http.MethodPut, "/api/v1/blobs/"+hash, "application/octet-stream", r)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
-	}
-	return nil
+	return body.Close()
 }
 
-func downloadBlob(_ context.Context, serverURL, hash string, store interface {
+func downloadBlob(ctx context.Context, client *dsync.Client, hash string, store interface {
 	Put(context.Context, string, io.Reader) error
 }) error {
-	resp, err := http.Get(serverURL + "/api/v1/blobs/" + hash)
+	body, err := client.Do(ctx, http.MethodGet, "/api/v1/blobs/"+hash, "", nil)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("server returned %d", resp.StatusCode)
-	}
-	return store.Put(context.Background(), hash, resp.Body)
+	defer body.Close()
+	return store.Put(ctx, hash, body)
 }
