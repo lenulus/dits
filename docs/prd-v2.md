@@ -461,7 +461,7 @@ A work item may have multiple attempts:
 
 Each attempt has a number (sequential per work item) and an ID. Checkpoints are recorded against the current attempt. An attempt ends with `execution_completed`, `execution_failed`, or `execution_abandoned`.
 
-Failed attempts with `retryable=true` signal that a new attempt is appropriate.
+Failed attempts with `retryable=true` signal that a new attempt is appropriate. After one with `retryable=false`, the item is not ready until it is reopened.
 
 ### 7.3 Blocked / Unblocked
 
@@ -750,6 +750,7 @@ Returns work items where:
 - Status is in an `open` category
 - No active lease (unclaimed or lease expired)
 - Not blocked (no unresolved `work.blocked` event)
+- No running attempt, and no completed attempt whose result still stands (a `fail`/`partial` eval, a discard, a reopen, or an explicit status change sends the item back)
 
 This is the "what should I do next?" query for agents.
 

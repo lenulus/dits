@@ -56,9 +56,13 @@ pilot init --project /path/to/my-portfolio
 cd /path/to/my-portfolio
 dits work create --kind milestone --title "Recurring billing v1"
 dits work create --kind milestone --title "Customer audit log export"
+dits work status ACME-1 ack_filed
+dits work status ACME-1 ack_committed
 dits work status ACME-1 in_flight
-dits work status ACME-2 shipped
 ```
+
+Items start as `draft` and must follow their workflow's transitions, here and in
+the UI. `dits meta workflow show milestone` lists them.
 
 Classification, role bindings, and ACKs are RE-specific and are emitted via
 the MCP tools (`dits_work_classify`, `dits_work_role_bind`, `dits_ack_file`,

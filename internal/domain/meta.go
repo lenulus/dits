@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // MetaConfig defines the project's structured vocabulary and coordination policies.
@@ -296,6 +297,97 @@ func (m *MetaConfig) GetWorkflowForKind(kindSlug string) *Workflow {
 			return &m.Workflows[i]
 		}
 	}
+	return nil
+}
+
+// ClosedStatus is set by work.closed for every kind, whether or not the kind's
+// workflow lists it.
+const ClosedStatus = "closed"
+
+// InitialStatus returns the status new and reopened items of a kind start in:
+// the first open-category status of its workflow.
+func (m *MetaConfig) InitialStatus(kindSlug string) string {
+	if w := m.GetWorkflowForKind(kindSlug); w != nil {
+		for _, s := range w.Statuses {
+			if s.Category == "open" {
+				return s.Slug
+			}
+		}
+	}
+	return "open"
+}
+
+// HasStatus reports whether the workflow lists a status.
+func (w *Workflow) HasStatus(slug string) bool {
+	for _, s := range w.Statuses {
+		if s.Slug == slug {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateStatusChange checks that a kind's workflow has the target status and
+// allows moving to it. A workflow without transitions allows any move. So does
+// an item whose current status is not in its workflow (created before the rules
+// were enforced, or since removed), or it could never move again.
+func (m *MetaConfig) ValidateStatusChange(kindSlug, from, to string) error {
+	w := m.GetWorkflowForKind(kindSlug)
+	if w == nil {
+		if !m.HasStatus(to) {
+			return fmt.Errorf("unknown status %q", to)
+		}
+		return nil
+	}
+	if !w.HasStatus(to) {
+		valid := make([]string, len(w.Statuses))
+		for i, s := range w.Statuses {
+			valid[i] = s.Slug
+		}
+		return fmt.Errorf("status %q is not valid for kind %q; use one of: %s", to, kindSlug, strings.Join(valid, ", "))
+	}
+	if from == to || len(w.Transitions) == 0 || !w.HasStatus(from) {
+		return nil
+	}
+	for _, t := range w.Transitions {
+		if (t.From == "*" || t.From == from) && (t.To == "*" || t.To == to) {
+			return nil
+		}
+	}
+	return fmt.Errorf("workflow %q does not allow %s -> %s", w.Slug, from, to)
+}
+
+// RequiredReviews returns how many approvals items of a kind need before they
+// can be closed. Kinds without a policy need none.
+func (m *MetaConfig) RequiredReviews(kindSlug string) int {
+	for _, p := range m.ReviewPolicies {
+		if p.WorkKindSlug == kindSlug {
+			return p.RequiredReviews
+		}
+	}
+	return 0
+}
+
+// SetRequiredReviews sets how many approvals a kind needs. Zero removes its
+// policy.
+func (m *MetaConfig) SetRequiredReviews(kindSlug string, n int) error {
+	if !m.HasWorkKind(kindSlug) {
+		return fmt.Errorf("unknown work kind %q", kindSlug)
+	}
+	if n < 0 {
+		return fmt.Errorf("required reviews can't be negative")
+	}
+	policies := []ReviewPolicy{}
+	for _, p := range m.ReviewPolicies {
+		if p.WorkKindSlug != kindSlug {
+			policies = append(policies, p)
+		}
+	}
+	if n > 0 {
+		policies = append(policies, ReviewPolicy{WorkKindSlug: kindSlug, RequiredReviews: n})
+	}
+	m.ReviewPolicies = policies
+	m.Version++
 	return nil
 }
 

@@ -38,7 +38,7 @@ Properties: immutable, never reused, primary reference key.
 
 Server-assigned, human-friendly. Format: `<PROJECT_KEY>-<N>` (e.g., `PROJ-42`).
 
-Properties: monotonic, stable, may contain gaps, never reused. Shared IDs are server-assigned metadata propagated via the `SharedIDs` map in sync responses — they are not events in the work item DAG.
+Properties: monotonic, stable, may contain gaps, never reused. A client also numbers new items locally so they are usable offline, but that number is **provisional** until the item is synced: the server's assignment replaces it, and the provisional number may then belong to a different item. Use the Work Item ID for durable references to unsynced items. Shared IDs are server-assigned metadata propagated via the `SharedIDs` map in sync responses — they are not events in the work item DAG.
 
 ### 2.3 Event ID
 
@@ -112,7 +112,7 @@ All state changes are recorded as immutable events.
 | `work.created` | `{title, body?, kind, schema_ref?}` | Creates a new work item |
 | `work.title_set` | `{title}` | Updates title |
 | `work.body_set` | `{body}` | Updates body |
-| `work.status_set` | `{from, to}` | Changes status |
+| `work.status_set` | `{from, to}` | Changes status; must be valid for the kind's workflow |
 | `work.priority_set` | `{priority}` | Changes priority |
 | `work.label_added` | `{label_slug}` | Adds a label |
 | `work.label_removed` | `{label_slug}` | Removes a label |
@@ -219,12 +219,15 @@ Protocol invariants enforced at event creation time:
 |-------|----------------------|
 | `work.leased` | No active lease on the work item |
 | `work.lease_released` | Active lease exists; actor is lease holder |
-| `work.lease_renewed` | Active lease exists; actor is lease holder |
+| `work.lease_renewed` | Active lease exists; actor is lease holder; lease ID matches; generation increases |
 | `work.execution_started` | Active lease exists; actor is lease holder; no running authoritative attempt |
 | `work.execution_completed/failed/abandoned` | Active attempt exists; attempt is running; actor is lease holder |
 | `work.checkpointed` | Active attempt exists; actor is lease holder |
 | `work.blocked` | Work item is not already blocked |
 | `work.unblocked` | Work item is currently blocked |
+| `work.plan_accepted/rejected` | Plan was proposed and is undecided |
+| `work.handoff_accepted/rejected` | Handoff exists and is unanswered; actor is its recipient |
+| `work.review_completed` | Review was requested and has no verdict |
 
 During sync ingestion, protocol validation is advisory (log, don't reject). The reducer handles concurrent offline divergence via operational lineage resolution.
 
@@ -305,6 +308,9 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Leasing with an active non-expired lease fails
 - Leases have expiration time and generation counter
 - Can be renewed (extends expiration) or released (explicit relinquish)
+- Renewals follow the kind's lease policy, checked by the client at creation time: `max_duration_sec` caps each renewal, `max_renewals` caps the number per lease
+- Clients renew the lease when they checkpoint, for the default duration. For kinds with `max_renewals`, they do so only once less than half that duration is left
+- A renewal or release of a lease that a concurrent lease has superseded is ignored
 - Generation is monotonically increasing per work item
 
 ### 6.2 Execution Attempts
@@ -313,6 +319,8 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Each attempt has a unique AttemptID and number
 - Checkpoints recorded against current attempt
 - Attempt ends with: `execution_completed`, `execution_failed`, or `execution_abandoned`
+- Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `request_changes`/`reject` review, a `work.reopened`, or a `work.status_set` clears it; a later `pass`, `approve` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.
+- If the last attempt to finish failed with `retryable` false, the item is not ready until a `work.reopened` or `work.status_set`, or until a later attempt completes or fails with `retryable` true.
 
 ### 6.3 Blocked / Unblocked
 
@@ -372,11 +380,19 @@ Three workflows ship by default:
 Events are validated against meta at creation time:
 
 - `work.created`: `kind` must exist in `work_kinds`
-- `work.status_set`: `to` status must exist in a workflow
+- `work.status_set`: `to` status must be in the workflow of the item's kind, and its transitions must allow the move. A workflow without transitions allows any move, as does an item whose current status isn't in its workflow
+- `work.created` / `work.reopened`: items start in the first open-category status of their workflow, carried as `status` in the payload (absent means `open`)
+- `work.closed`: allowed for every kind; if the workflow lists `closed`, its transitions apply
 - `work.label_added`: `label_slug` must exist in `labels`
 - `work.priority_set`: `priority` must exist in `priorities`
 - `work.artifact_added` / `work.evidence_attached`: `artifact_type` must exist (if non-empty)
 - `work.linked` / `work.unlinked`: `relation_type` must exist in `relation_types`
+
+### 7.5 Review Policies
+
+`review_policies` sets `required_reviews` per work kind; kinds without a policy need none. An item can't be closed, by `work.closed` or by setting the status to `closed`, until that many different actors approve it. What counts is each actor's latest verdict, if it is `approve` and isn't stale: a verdict goes stale when another attempt completes or the item is reopened. Actors who ran an attempt on the item can't approve it.
+
+Clients check this when they create the event. As with other protocol rules, the server doesn't reject a synced `work.closed` that lacks approvals, such as one from an older client.
 
 ---
 
@@ -418,20 +434,20 @@ POST /api/v1/sync
 
 **Server (HandleSync):**
 1. Register actor (store public key)
-2. Verify signatures (warn mode)
+2. Verify signatures (see 10.3)
 3. Ingest client events (`INSERT OR IGNORE`)
 4. Accept client meta if version > server version
 5. Rematerialize affected work items
-6. Allocate shared IDs to new work items
+6. Allocate shared IDs to new work items, in creation order
 7. Compute events client is missing (BFS from server heads, stop at client heads)
-8. Include shared IDs for pulled work items
+8. Include shared IDs for all work items
 9. Store client heads as remote state
 10. Return response with meta if server version > client version
 
 **Client (ApplySync):**
 1. Ingest server events
 2. Rematerialize affected work items
-3. Apply shared IDs
+3. Adopt server shared IDs, replacing provisional local ones; renumber any unsynced item whose ID the server gave to another
 4. Update meta if server version > local version
 5. Store server heads
 
@@ -482,11 +498,21 @@ Signature covers canonical JSON of the event: all fields except `signature`, sor
 
 ### 10.3 Verification
 
-Server verifies in **warn mode**: invalid signatures are logged but events are not rejected.
+Set by the server's `--signature-mode`:
 
-### 10.4 Actor Registry
+- **warn** (default): signatures that can't be verified are logged; events are accepted.
+- **reject**: a push fails as a whole if any event is unsigned, has an invalid signature, or comes from an actor whose key isn't registered. An actor registers by syncing once, so when moving a project to a new server, every actor must try a sync before events by all of them are accepted.
+- **ignore**: signatures aren't checked.
+
+### 10.4 Server Access
+
+A server can be given one shared access token. All endpoints except health then require `Authorization: Bearer <token>`. The token controls who can reach the server; it doesn't identify actors, which is what signatures are for.
+
+### 10.5 Actor Registry
 
 Clients send `actor_id` and `public_key` in sync requests. Server stores in `actors` table.
+
+The first key registered for an actor can't be replaced. The one exception: a key that the actor ID wasn't derived from gives way to the key it was derived from. In reject mode only the latter can be registered, and a sync that presents another key fails.
 
 ---
 

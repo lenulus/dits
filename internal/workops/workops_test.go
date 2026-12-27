@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/store"
 	"github.com/lenulus/pf/internal/workops"
@@ -260,4 +262,454 @@ func TestBlockUnblock(t *testing.T) {
 	if wi.Blocked {
 		t.Fatalf("expected work item to be unblocked")
 	}
+}
+
+func TestLeaseRenew(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	created, err := w.CreateWorkItem(ctx, "execution", "long job", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+
+	wantErr := func(res *workops.LeaseResult, err error, substr string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), substr) {
+			t.Fatalf("expected error containing %q, got %v (result %+v)", substr, err, res)
+		}
+	}
+
+	res, err := w.LeaseRenew(ctx, id, 0)
+	wantErr(res, err, "no active lease")
+
+	leased, err := w.Lease(ctx, id)
+	if err != nil {
+		t.Fatalf("lease: %v", err)
+	}
+
+	// The execution policy allows at most 3600s per renewal.
+	res, err = w.LeaseRenew(ctx, id, 3601)
+	wantErr(res, err, "exceeds")
+	res, err = w.LeaseRenew(ctx, id, -1)
+	wantErr(res, err, "positive")
+
+	res, err = w.LeaseRenew(ctx, id, 1800)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if res.LeaseID != leased.LeaseID {
+		t.Errorf("renewal changed the lease ID: %s -> %s", leased.LeaseID, res.LeaseID)
+	}
+	if left := time.Until(res.LeaseExpiresAt); left < 29*time.Minute || left > 30*time.Minute {
+		t.Errorf("expected about 30m left, got %s", left)
+	}
+	stored, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !stored.LeaseExpiresAt.Equal(res.LeaseExpiresAt) || stored.LeaseGeneration != 2 {
+		t.Errorf("renewal not stored: expires %v, generation %d", stored.LeaseExpiresAt, stored.LeaseGeneration)
+	}
+
+	// A shorter renewal neither shortens the lease nor uses one up.
+	short, err := w.LeaseRenew(ctx, id, 0)
+	if err != nil {
+		t.Fatalf("short renew: %v", err)
+	}
+	if !short.LeaseExpiresAt.Equal(res.LeaseExpiresAt) || short.WorkItem.LeaseGeneration != 2 {
+		t.Errorf("shorter renewal changed the lease: %+v", short)
+	}
+
+	// The policy allows 10 renewals; one is used.
+	for i := 2; i <= 10; i++ {
+		if _, err := w.LeaseRenew(ctx, id, 1800+i); err != nil {
+			t.Fatalf("renewal %d: %v", i, err)
+		}
+	}
+	res, err = w.LeaseRenew(ctx, id, 3600)
+	wantErr(res, err, "maximum")
+
+	// Another actor cannot renew it.
+	me := w.Proj.Config.ActorID
+	w.Proj.Config.ActorID = "actor_other"
+	res, err = w.LeaseRenew(ctx, id, 3600)
+	wantErr(res, err, "held by")
+	w.Proj.Config.ActorID = me
+
+	// A fresh lease starts a new allowance.
+	if _, err := w.LeaseRelease(ctx, id, ""); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("re-lease: %v", err)
+	}
+	if _, err := w.LeaseRenew(ctx, id, 600); err != nil {
+		t.Fatalf("renew after re-lease: %v", err)
+	}
+}
+
+// An expired lease can't be renewed, but its former holder can lease again and
+// carry on with the same attempt.
+func TestLeaseRenew_Expired(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	meta.LeasePolicies[0].DefaultDurationSec = 1
+	meta.Version++
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatalf("save meta: %v", err)
+	}
+	created, err := w.CreateWorkItem(ctx, "execution", "x", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("lease: %v", err)
+	}
+	if _, err := w.Start(ctx, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := w.LeaseRenew(ctx, id, 60); err == nil || !strings.Contains(err.Error(), "no active lease") {
+		t.Fatalf("expected expired-lease error, got %v", err)
+	}
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("re-lease: %v", err)
+	}
+	if _, err := w.LeaseRenew(ctx, id, 60); err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if _, err := w.Complete(ctx, id, "done"); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+}
+
+func TestPlanHandoffReviewDecisions(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	me := w.ActorID()
+	created, err := w.CreateWorkItem(ctx, "task", "x", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+	must := func(wi *domain.WorkItem, err error) *domain.WorkItem {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	fails := func(want string) func(*domain.WorkItem, error) {
+		return func(_ *domain.WorkItem, err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected error containing %q, got %v", want, err)
+			}
+		}
+	}
+
+	// Plans.
+	fails("no pending plan")(w.DecidePlan(ctx, id, "", true, ""))
+	must(w.Plan(ctx, id, "A", "do A"))
+	wi := must(w.Plan(ctx, id, "B", "do B"))
+	fails("2 pending plans")(w.DecidePlan(ctx, id, "", true, ""))
+	fails("reason is required")(w.DecidePlan(ctx, id, wi.Plans[0].EventID, false, ""))
+	must(w.DecidePlan(ctx, id, wi.Plans[0].EventID, false, "too slow"))
+	wi = must(w.DecidePlan(ctx, id, "", true, "go"))
+	if wi.Plans[0].Status != "rejected" || wi.Plans[0].Comment != "too slow" || wi.Plans[1].Status != "accepted" || wi.Plans[1].DecidedBy != me {
+		t.Errorf("plans: %+v", wi.Plans)
+	}
+	fails("already accepted")(w.DecidePlan(ctx, id, wi.Plans[1].EventID, false, "no"))
+	fails("not found")(w.DecidePlan(ctx, id, "evt_missing", true, ""))
+
+	// Handoffs: only the recipient may answer.
+	if _, err := w.Handoff(ctx, id, "actor_bob", "please finish"); err != nil {
+		t.Fatal(err)
+	}
+	wi = must(nil, nil)
+	fails("no pending handoff to you")(w.DecideHandoff(ctx, id, "", true, ""))
+	fails("addressed to actor_bob")(w.DecideHandoff(ctx, id, wi.Handoffs[0].ID, true, ""))
+	w.Proj.Config.ActorID = "actor_bob"
+	wi = must(w.DecideHandoff(ctx, id, "", true, "mine"))
+	if h := wi.Handoffs[0]; h.Status != "accepted" || h.From != me || h.Comment != "mine" {
+		t.Errorf("handoff: %+v", h)
+	}
+	fails("already accepted")(w.DecideHandoff(ctx, id, wi.Handoffs[0].ID, false, "no"))
+	w.Proj.Config.ActorID = me
+
+	// Reviews decide whether completed work stands.
+	finish := func() {
+		t.Helper()
+		if _, err := w.Lease(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		must(w.Complete(ctx, id, ""))
+		must(w.LeaseRelease(ctx, id, ""))
+	}
+	finish()
+	if _, err := w.Review(ctx, id, "quality"); err != nil {
+		t.Fatal(err)
+	}
+	fails("unknown verdict")(w.ReviewComplete(ctx, id, "", "fine", ""))
+	wi = must(w.ReviewComplete(ctx, id, "", "request_changes", "typo"))
+	if wi.CompletedAttempt != nil || wi.Reviews[0].Verdict != "request_changes" {
+		t.Errorf("request_changes should send the work back: %+v", wi.Reviews)
+	}
+	finish()
+	if _, err := w.Review(ctx, id, "again"); err != nil {
+		t.Fatal(err)
+	}
+	wi = must(w.ReviewComplete(ctx, id, "", "approve", ""))
+	if wi.CompletedAttempt == nil || !wi.Reviews[0].Stale || wi.Reviews[1].Stale {
+		t.Errorf("after approval: completed %v, reviews %+v", wi.CompletedAttempt, wi.Reviews)
+	}
+	fails("already complete")(w.ReviewComplete(ctx, id, wi.Reviews[1].ID, "reject", ""))
+	if wi = must(w.Reopen(ctx, id)); !wi.Reviews[1].Stale {
+		t.Error("reopening should make the approval stale")
+	}
+}
+
+func TestStatusRules(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	create := func(kind string) *domain.WorkItem {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem
+	}
+	wantErr := func(err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected error containing %q, got %v", want, err)
+		}
+	}
+
+	// Each kind starts in, and is limited to, its own workflow's statuses.
+	task, exec := create("task"), create("execution")
+	if task.Status != "open" || exec.Status != "pending" {
+		t.Errorf("initial statuses: task %q, execution %q", task.Status, exec.Status)
+	}
+	_, err := w.SetStatus(ctx, task.ID, "open", "completed")
+	wantErr(err, "not valid for kind")
+	_, err = w.SetStatus(ctx, exec.ID, "pending", "in_progress")
+	wantErr(err, "not valid for kind")
+	if _, err := w.SetStatus(ctx, exec.ID, "pending", "active"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Any kind can be closed, and reopening restores its initial status.
+	if _, err := w.Close(ctx, exec.ID); err != nil {
+		t.Fatal(err)
+	}
+	wi, err := w.Reopen(ctx, exec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wi.Status != "pending" {
+		t.Errorf("reopened execution has status %q", wi.Status)
+	}
+
+	// An execution item from before the rules has status "open". It can move on.
+	legacy := domain.Event{
+		ID: domain.NewEventID(), WorkItemID: domain.NewWorkItemID(), Type: domain.EventWorkCreated,
+		ActorID: w.ActorID(), Timestamp: time.Now().UTC(),
+		Payload: domain.MustMarshalPayload(domain.WorkCreatedPayload{Title: "old", Kind: "execution"}),
+	}
+	if wi, err = w.AppendAndMaterialize(ctx, legacy.WorkItemID, legacy); err != nil || wi.Status != "open" {
+		t.Fatalf("legacy item: %+v, %v", wi, err)
+	}
+
+	// Restrict the workflows: transitions now apply to status changes and close.
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Workflows[0].Transitions = []domain.Transition{{From: "open", To: "in_progress"}, {From: "in_progress", To: "closed"}}
+	meta.Workflows[1].Transitions = []domain.Transition{{From: "pending", To: "active"}}
+	meta.Version++
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.Close(ctx, task.ID)
+	wantErr(err, "does not allow open -> closed")
+	_, err = w.SetStatus(ctx, task.ID, "open", "closed")
+	wantErr(err, "does not allow open -> closed")
+	if _, err := w.SetStatus(ctx, task.ID, "open", "in_progress"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SetStatus(ctx, legacy.WorkItemID, "open", "completed"); err != nil {
+		t.Errorf("legacy item is stuck: %v", err)
+	}
+}
+
+func TestCheckpointRenewsLease(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	// Execution allows two renewals, issue any number. Raising the default
+	// duration makes the time left on an existing lease look short.
+	setDefault := func(sec int) {
+		t.Helper()
+		meta, err := w.LoadMeta(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta.LeasePolicies = []domain.LeasePolicy{
+			{WorkKindSlug: "execution", DefaultDurationSec: sec, MaxDurationSec: 9999, MaxRenewals: 2},
+			{WorkKindSlug: "issue", DefaultDurationSec: sec, MaxDurationSec: 9999},
+		}
+		meta.Version++
+		if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDefault(100)
+
+	start := func(kind string) domain.WorkItemID {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Lease(ctx, res.WorkItem.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Start(ctx, res.WorkItem.ID); err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem.ID
+	}
+	checkpoint := func(id domain.WorkItemID, wantGeneration uint64) *domain.WorkItem {
+		t.Helper()
+		wi, err := w.Checkpoint(ctx, id, "progress", 0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wi.LeaseGeneration != wantGeneration {
+			t.Fatalf("lease generation %d, want %d", wi.LeaseGeneration, wantGeneration)
+		}
+		return wi
+	}
+	unlimited := start("issue")
+	checkpoint(unlimited, 2)
+	checkpoint(unlimited, 3)
+
+	limited := start("execution")
+	checkpoint(limited, 1) // plenty of time left: saves the renewal
+	setDefault(300)
+	if wi := checkpoint(limited, 2); time.Until(*wi.LeaseExpiresAt) < 290*time.Second {
+		t.Errorf("lease not extended: expires %s", wi.LeaseExpiresAt)
+	}
+	setDefault(900)
+	checkpoint(limited, 3)
+	setDefault(2700)
+	if wi := checkpoint(limited, 3); len(wi.Checkpoints) != 4 {
+		t.Errorf("checkpoint lost when no renewals remain: %d", len(wi.Checkpoints))
+	}
+}
+
+func TestRequiredReviews(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	worker := w.ActorID()
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.SetRequiredReviews("nope", 1); err == nil {
+		t.Error("policy for an unknown kind accepted")
+	}
+	if err := meta.SetRequiredReviews("task", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+
+	create := func(kind string) domain.WorkItemID {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem.ID
+	}
+	if _, err := w.Close(ctx, create("issue")); err != nil {
+		t.Errorf("kind without a policy: %v", err)
+	}
+
+	id := create("task")
+	do := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func() {
+		t.Helper()
+		do(w.Lease(ctx, id))
+		do(w.Start(ctx, id))
+		do(w.Complete(ctx, id, ""))
+		do(w.LeaseRelease(ctx, id, ""))
+	}
+	review := func(actor domain.ActorID, verdict string) {
+		t.Helper()
+		w.Proj.Config.ActorID = actor
+		defer func() { w.Proj.Config.ActorID = worker }()
+		do(w.Review(ctx, id, "ok?"))
+		do(w.ReviewComplete(ctx, id, "", verdict, ""))
+	}
+	refused := func(have string) {
+		t.Helper()
+		_, err := w.Close(ctx, id)
+		_, err2 := w.SetStatus(ctx, id, "open", "closed")
+		for _, err := range []error{err, err2} {
+			if err == nil || !strings.Contains(err.Error(), have+" of 2 required approvals") {
+				t.Fatalf("want refusal with %s of 2 approvals, got %v", have, err)
+			}
+		}
+	}
+
+	finish()
+	refused("0")
+	review(worker, "approve") // own work
+	refused("0")
+	review("actor_bob", "approve")
+	review("actor_bob", "approve") // counts once
+	refused("1")
+	review("actor_carol", "approve")
+	review("actor_carol", "request_changes") // changed their mind
+	refused("1")
+	finish() // both of Bob's approvals are now stale
+	refused("0")
+	review("actor_bob", "approve")
+	review("actor_carol", "approve")
+	do(w.Close(ctx, id))
+	do(w.Reopen(ctx, id))
+	refused("0")
+
+	// Removing the policy removes the requirement.
+	if err := meta.SetRequiredReviews("task", 0); err != nil {
+		t.Fatal(err)
+	}
+	do(nil, w.Proj.DB.SaveMeta(ctx, meta))
+	do(w.Close(ctx, id))
 }

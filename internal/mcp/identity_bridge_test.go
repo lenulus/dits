@@ -192,3 +192,77 @@ func callTool(t *testing.T, cli interface {
 	}
 	return res
 }
+
+// Submitted events follow the same status and review rules as the tools, and a
+// registered key can't be swapped to submit as someone else.
+func TestEventSubmitFollowsWorkflowRules(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	proj, err := project.Init(root, "SUB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workops.WorkOps{Proj: proj}
+	w.SetLogger(logging.Discard())
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.SetRequiredReviews("task", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+	created, err := w.CreateWorkItem(ctx, "task", "x", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.WorkItem.ID
+	if err := proj.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cli := startInProcMCP(t, root)
+	alice, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mallory, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCallOK(t, cli, "dits_actor_register", map[string]any{"actor_id": string(alice.ActorID), "public_key": alice.PublicKey})
+	if res := callTool(t, cli, "dits_actor_register", map[string]any{"actor_id": string(alice.ActorID), "public_key": mallory.PublicKey}); !res.IsError {
+		t.Error("a registered key was replaced")
+	}
+
+	key, err := alice.PrivKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(typ domain.EventType, payload any) *mcp.CallToolResult {
+		t.Helper()
+		e := domain.Event{
+			ID: domain.NewEventID(), WorkItemID: id, Type: typ, ActorID: alice.ActorID,
+			Timestamp: time.Now().UTC(), Payload: domain.MustMarshalPayload(payload),
+		}
+		if err := crypto.SignEvent(&e, key); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(e)
+		return callTool(t, cli, "dits_event_submit", map[string]any{"signed_event_json": string(raw)})
+	}
+	for name, res := range map[string]*mcp.CallToolResult{
+		"close without approval":         submit(domain.EventWorkClosed, domain.ClosedPayload{}),
+		"set closed without approval":    submit(domain.EventWorkStatusSet, domain.StatusSetPayload{To: "closed"}),
+		"status of another kind's items": submit(domain.EventWorkStatusSet, domain.StatusSetPayload{To: "completed"}),
+	} {
+		if !res.IsError {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if res := submit(domain.EventWorkStatusSet, domain.StatusSetPayload{To: "in_progress"}); res.IsError {
+		t.Errorf("valid status change refused: %s", contentString(res))
+	}
+}

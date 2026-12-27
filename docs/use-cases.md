@@ -260,7 +260,7 @@ dits work lease-release PROJ-10
 
 # Human reviews the output
 dits work review PROJ-10 --scope "Documentation accuracy and completeness"
-dits work comment PROJ-10 --body "Looks good, merging."
+dits work review-complete PROJ-10 --verdict approve --comment "Looks good, merging."
 dits work close PROJ-10
 ```
 
@@ -273,7 +273,7 @@ dits work plan PROJ-11 --summary "Batch N+1 queries in user service" \
   --plan "Add DataLoader pattern to user resolver. Expected 60% reduction in DB calls."
 
 # Human reviews and decides
-dits work comment PROJ-11 --body "Approved. Also add caching for the hot path."
+dits work plan-accept PROJ-11 --comment "Also add caching for the hot path."
 dits work close PROJ-11
 
 # Agent creates execution work item from the approved plan
@@ -365,7 +365,8 @@ dits identity show
 # Node ID:    node_01KNFY...
 
 # Every event is signed with your Ed25519 key
-# Server verifies signatures in warn mode (logs but doesn't reject)
+# By default the server only logs bad signatures. To refuse them:
+dits-server --project PROJ --signature-mode reject
 ```
 
 ---
@@ -390,7 +391,7 @@ curl http://localhost:8484/api/v2/work?claimed_by=actor_agent1
 curl http://localhost:8484/api/v2/work?blocked=true
 ```
 
-`ready=true` means: status in an open category, no active lease, and not blocked.
+`ready=true` means: status in an open category, no active lease, not blocked, and no attempt running or already completed. Completing an attempt takes the item out of the queue without closing it. It returns if the result is judged `fail` or `partial`, is discarded, or the item is reopened. An attempt that fails without `retryable` also takes the item out, until it is reopened. Close it once the result is accepted.
 
 ### Event Streaming per Work Item
 

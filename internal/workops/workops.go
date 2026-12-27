@@ -12,14 +12,13 @@ package workops
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"mime"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lenulus/pf/internal/blob"
@@ -28,6 +27,7 @@ import (
 	"github.com/lenulus/pf/internal/logging"
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/store"
+	dsync "github.com/lenulus/pf/internal/sync"
 )
 
 // WorkOps wraps an open project and exposes high-level work-item operations.
@@ -256,11 +256,11 @@ func (w *WorkOps) SubmitSignedEvent(ctx context.Context, event domain.Event) (*d
 	if pubKeyHex == "" {
 		return nil, fmt.Errorf("unknown actor %s: no registered public key", event.ActorID)
 	}
-	pubKeyBytes, err := hex.DecodeString(pubKeyHex)
+	pubKey, err := crypto.ParsePublicKey(pubKeyHex)
 	if err != nil {
 		return nil, fmt.Errorf("malformed public key for %s: %w", event.ActorID, err)
 	}
-	valid, err := crypto.VerifyEvent(&event, ed25519.PublicKey(pubKeyBytes))
+	valid, err := crypto.VerifyEvent(&event, pubKey)
 	if err != nil {
 		return nil, fmt.Errorf("verifying signature for event %s: %w", event.ID, err)
 	}
@@ -292,7 +292,11 @@ func (w *WorkOps) SubmitSignedEvent(ctx context.Context, event domain.Event) (*d
 		}
 		return false
 	}
-	if err := domain.ValidateProtocolFull(event, existing, hasEvent); err != nil {
+	err = domain.ValidateProtocolFull(event, existing, hasEvent)
+	if err == nil {
+		err = w.checkSubmitted(ctx, event, existing)
+	}
+	if err != nil {
 		log.ErrorContext(ctx, "submitted event rejected",
 			slog.String("type", string(event.Type)),
 			slog.String("work_item", string(workItemID)),
@@ -338,6 +342,11 @@ func eventPayloadAttrs(e domain.Event) []slog.Attr {
 	switch e.Type {
 	case domain.EventWorkLeased:
 		var p domain.LeasedPayload
+		if json.Unmarshal(e.Payload, &p) == nil {
+			out = append(out, slog.String("lease_id", string(p.LeaseID)))
+		}
+	case domain.EventWorkLeaseRenewed:
+		var p domain.LeaseRenewedPayload
 		if json.Unmarshal(e.Payload, &p) == nil {
 			out = append(out, slog.String("lease_id", string(p.LeaseID)))
 		}
@@ -454,6 +463,10 @@ func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, 
 		return nil, err
 	}
 
+	payload := domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}
+	if s := meta.InitialStatus(kind); s != "open" {
+		payload.Status = s
+	}
 	workItemID := domain.NewWorkItemID()
 	now := time.Now().UTC()
 	event := domain.Event{
@@ -463,7 +476,7 @@ func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, 
 		MetaVersion: meta.Version,
 		ActorID:     w.Proj.Config.ActorID,
 		Timestamp:   now,
-		Payload:     domain.MustMarshalPayload(domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}),
+		Payload:     domain.MustMarshalPayload(payload),
 	}
 	if err := domain.ValidateEvent(event, meta); err != nil {
 		return nil, fmt.Errorf("validation: %w", err)
@@ -553,15 +566,87 @@ func (w *WorkOps) Comment(ctx context.Context, id domain.WorkItemID, body string
 	return w.simpleEvent(ctx, id, domain.EventWorkCommented, domain.CommentPayload{Body: body}, false)
 }
 
+// Close ends an item's lifecycle. Any kind can be closed, but if the kind's
+// workflow has a closed status, its transitions apply.
 func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkClose(wi, meta); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
 }
 
+func checkClose(wi *domain.WorkItem, meta *domain.MetaConfig) error {
+	if err := checkApprovals(wi, meta); err != nil {
+		return err
+	}
+	if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
+		return meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus)
+	}
+	return nil
+}
+
+func checkStatusSet(wi *domain.WorkItem, meta *domain.MetaConfig, to string) error {
+	if err := meta.ValidateStatusChange(wi.Kind, wi.Status, to); err != nil {
+		return err
+	}
+	if to == domain.ClosedStatus {
+		return checkApprovals(wi, meta)
+	}
+	return nil
+}
+
+// checkSubmitted applies the workflow and review rules to an event that didn't
+// come through Close or SetStatus.
+func (w *WorkOps) checkSubmitted(ctx context.Context, e domain.Event, wi *domain.WorkItem) error {
+	if wi == nil || (e.Type != domain.EventWorkClosed && e.Type != domain.EventWorkStatusSet) {
+		return nil
+	}
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		return err
+	}
+	if e.Type == domain.EventWorkClosed {
+		return checkClose(wi, meta)
+	}
+	var p domain.StatusSetPayload
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return fmt.Errorf("invalid status_set payload: %w", err)
+	}
+	return checkStatusSet(wi, meta, p.To)
+}
+
+// checkApprovals enforces the kind's review policy before an item is closed.
+func checkApprovals(wi *domain.WorkItem, meta *domain.MetaConfig) error {
+	required, have := meta.RequiredReviews(wi.Kind), wi.Approvals()
+	if have >= required {
+		return nil
+	}
+	return fmt.Errorf("cannot close: %d of %d required approvals; reviews before the latest changes, and by actors who worked on the item, don't count", have, required)
+}
+
+// Reopen returns an item to its kind's initial status, whatever the workflow's
+// transitions say.
 func (w *WorkOps) Reopen(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkReopened, struct{}{}, false)
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkReopened,
+		domain.ReopenedPayload{Status: meta.InitialStatus(wi.Kind)}, false)
 }
 
 func (w *WorkOps) SetStatus(ctx context.Context, id domain.WorkItemID, from, to string) (*domain.WorkItem, error) {
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatusSet(wi, meta, to); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkStatusSet, domain.StatusSetPayload{From: from, To: to}, true)
 }
 
@@ -573,6 +658,15 @@ func (w *WorkOps) SetTitle(ctx context.Context, id domain.WorkItemID, title stri
 // SetBody sets a work item's body/summary text (work.body_set).
 func (w *WorkOps) SetBody(ctx context.Context, id domain.WorkItemID, body string) (*domain.WorkItem, error) {
 	return w.simpleEvent(ctx, id, domain.EventWorkBodySet, domain.BodySetPayload{Body: body}, false)
+}
+
+func (w *WorkOps) itemAndMeta(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, *domain.MetaConfig, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta, err := w.LoadMeta(ctx)
+	return wi, meta, err
 }
 
 func (w *WorkOps) AddLabel(ctx context.Context, id domain.WorkItemID, slug string) (*domain.WorkItem, error) {
@@ -790,13 +884,7 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 	if wi.LeaseHolder != nil {
 		return nil, fmt.Errorf("work item is already leased by %s", *wi.LeaseHolder)
 	}
-	durationSec := 300
-	meta, _ := w.LoadMeta(ctx)
-	if meta != nil {
-		if p := meta.GetLeasePolicy(wi.Kind); p != nil {
-			durationSec = p.DefaultDurationSec
-		}
-	}
+	durationSec := w.leasePolicy(ctx, wi.Kind).DefaultDurationSec
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(durationSec) * time.Second)
 	leaseID := domain.NewLeaseID()
@@ -810,6 +898,70 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 		}),
 	}
 	newWI, err := w.AppendAndMaterialize(ctx, id, evt)
+	if err != nil {
+		return nil, err
+	}
+	return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+}
+
+// leasePolicy returns the policy for a work kind, or the fallback for kinds
+// without one. A zero maximum means no limit.
+func (w *WorkOps) leasePolicy(ctx context.Context, kind string) domain.LeasePolicy {
+	if meta, _ := w.LoadMeta(ctx); meta != nil {
+		if p := meta.GetLeasePolicy(kind); p != nil {
+			return *p
+		}
+	}
+	return domain.LeasePolicy{DefaultDurationSec: 300, MaxDurationSec: 3600}
+}
+
+// LeaseRenew extends the caller's active lease to durationSec from now, or by
+// the kind's default duration if durationSec is 0. It never shortens a lease:
+// if the current one already lasts longer, it is returned unchanged.
+func (w *WorkOps) LeaseRenew(ctx context.Context, id domain.WorkItemID, durationSec int) (*LeaseResult, error) {
+	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if wi == nil {
+		return nil, fmt.Errorf("work item not found")
+	}
+	if wi.LeaseHolder == nil || wi.LeaseID == nil || wi.LeaseExpiresAt == nil {
+		return nil, fmt.Errorf("no active lease to renew (never leased, released, or expired); lease the item again")
+	}
+	if *wi.LeaseHolder != w.ActorID() {
+		return nil, fmt.Errorf("cannot renew lease: held by %s", *wi.LeaseHolder)
+	}
+
+	policy := w.leasePolicy(ctx, wi.Kind)
+	if durationSec == 0 {
+		durationSec = policy.DefaultDurationSec
+	}
+	if durationSec < 0 {
+		return nil, fmt.Errorf("lease duration must be positive")
+	}
+	if policy.MaxDurationSec > 0 && durationSec > policy.MaxDurationSec {
+		return nil, fmt.Errorf("lease duration %ds exceeds the %ds maximum for kind %q", durationSec, policy.MaxDurationSec, wi.Kind)
+	}
+
+	expiresAt := time.Now().UTC().Add(time.Duration(durationSec) * time.Second)
+	if !expiresAt.After(*wi.LeaseExpiresAt) {
+		return &LeaseResult{
+			WorkItem: wi, LeaseID: *wi.LeaseID, LeaseExpiresAt: *wi.LeaseExpiresAt,
+			DurationSec: int(time.Until(*wi.LeaseExpiresAt).Seconds()),
+		}, nil
+	}
+
+	// Acquiring a lease is generation 1 and each renewal adds one.
+	if policy.MaxRenewals > 0 && wi.LeaseGeneration > uint64(policy.MaxRenewals) {
+		return nil, fmt.Errorf("lease already renewed %d times, the maximum for kind %q; it expires at %s",
+			policy.MaxRenewals, wi.Kind, wi.LeaseExpiresAt.Format(time.RFC3339))
+	}
+
+	leaseID := *wi.LeaseID
+	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseRenewed, domain.LeaseRenewedPayload{
+		LeaseID: leaseID, LeaseExpiresAt: expiresAt, Generation: wi.LeaseGeneration + 1,
+	}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -863,7 +1015,11 @@ func (w *WorkOps) LeaseReleaseDetailed(ctx context.Context, id domain.WorkItemID
 		}
 	}
 
-	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, domain.LeaseReleasedPayload{Reason: reason}, false)
+	payload := domain.LeaseReleasedPayload{Reason: reason}
+	if wi.LeaseID != nil {
+		payload.LeaseID = *wi.LeaseID
+	}
+	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, payload, false)
 	if err != nil {
 		return nil, err
 	}
@@ -914,6 +1070,9 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 		domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
 }
 
+// Checkpoint records progress and renews the lease, so that work which keeps
+// checkpointing keeps its lease. The checkpoint stands even if the lease can't
+// be renewed.
 func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary string, progress float64) (*domain.WorkItem, error) {
 	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
 	if err != nil {
@@ -922,8 +1081,26 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 	if wi == nil || wi.CurrentAttempt == nil {
 		return nil, fmt.Errorf("no active attempt")
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
+	wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
 		domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)
+	if err != nil {
+		return nil, err
+	}
+
+	// Where renewals are limited, frequent checkpoints must not use them all up
+	// at once: wait until half the default duration has passed.
+	policy := w.leasePolicy(ctx, wi.Kind)
+	if policy.MaxRenewals > 0 && wi.LeaseExpiresAt != nil &&
+		time.Until(*wi.LeaseExpiresAt) > time.Duration(policy.DefaultDurationSec)*time.Second/2 {
+		return wi, nil
+	}
+	renewed, err := w.LeaseRenew(ctx, id, 0)
+	if err != nil {
+		w.Logger().WarnContext(ctx, "checkpoint did not renew the lease",
+			slog.String("work_item_id", string(id)), slog.Any("err", err))
+		return wi, nil
+	}
+	return renewed.WorkItem, nil
 }
 
 func (w *WorkOps) Block(ctx context.Context, id domain.WorkItemID, reason string) (*domain.WorkItem, error) {
@@ -1049,4 +1226,110 @@ func (w *WorkOps) Discard(ctx context.Context, id domain.WorkItemID, subjectKind
 		domain.OutcomeDiscardedPayload{
 			SubjectKind: subjectKind, SubjectRef: subjectRef, Reason: reason,
 		}, false)
+}
+
+// ---------- Decisions on plans, handoffs and reviews ----------
+
+// pickPending returns ref if given, or else the ID of the only pending entry.
+func pickPending[T any](what, ref string, items []T, pending func(T) (id string, ok bool)) (string, error) {
+	if ref != "" {
+		return ref, nil
+	}
+	var ids []string
+	for _, it := range items {
+		if id, ok := pending(it); ok {
+			ids = append(ids, id)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("no pending %s", what)
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("%d pending %ss; specify one of: %s", len(ids), what, strings.Join(ids, ", "))
+}
+
+func (w *WorkOps) getWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
+	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err == nil && wi == nil {
+		err = fmt.Errorf("work item not found")
+	}
+	return wi, err
+}
+
+// DecidePlan accepts or rejects a proposed plan. planID may be empty if exactly
+// one plan is pending. A rejection needs a comment giving the reason.
+func (w *WorkOps) DecidePlan(ctx context.Context, id domain.WorkItemID, planID domain.EventID, accept bool, comment string) (*domain.WorkItem, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("plan", string(planID), wi.Plans, func(p domain.Plan) (string, bool) {
+		return string(p.EventID), p.Status == domain.DecisionPending
+	})
+	if err != nil {
+		return nil, err
+	}
+	if accept {
+		return w.simpleEvent(ctx, id, domain.EventWorkPlanAccepted,
+			domain.PlanAcceptedPayload{PlanEventID: domain.EventID(ref), Comment: comment}, false)
+	}
+	if comment == "" {
+		return nil, fmt.Errorf("a reason is required to reject a plan")
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkPlanRejected,
+		domain.PlanRejectedPayload{PlanEventID: domain.EventID(ref), Reason: comment}, false)
+}
+
+// DecideHandoff accepts or rejects a handoff addressed to the current actor.
+// handoffID may be empty if exactly one such handoff is pending.
+func (w *WorkOps) DecideHandoff(ctx context.Context, id domain.WorkItemID, handoffID domain.HandoffID, accept bool, comment string) (*domain.WorkItem, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("handoff to you", string(handoffID), wi.Handoffs, func(h domain.Handoff) (string, bool) {
+		return string(h.ID), h.Status == domain.DecisionPending && h.To == w.ActorID()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if accept {
+		return w.simpleEvent(ctx, id, domain.EventWorkHandoffAccepted,
+			domain.HandoffAcceptedPayload{HandoffID: domain.HandoffID(ref), Comment: comment}, false)
+	}
+	if comment == "" {
+		return nil, fmt.Errorf("a reason is required to reject a handoff")
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkHandoffRejected,
+		domain.HandoffRejectedPayload{HandoffID: domain.HandoffID(ref), Reason: comment}, false)
+}
+
+// ReviewComplete records a verdict on a requested review. reviewID may be empty
+// if exactly one review is pending.
+func (w *WorkOps) ReviewComplete(ctx context.Context, id domain.WorkItemID, reviewID domain.ReviewID, verdict, comment string) (*domain.WorkItem, error) {
+	switch verdict {
+	case domain.VerdictApprove, domain.VerdictRequestChanges, domain.VerdictReject:
+	default:
+		return nil, fmt.Errorf("unknown verdict %q: use approve, request_changes or reject", verdict)
+	}
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("review", string(reviewID), wi.Reviews, func(r domain.Review) (string, bool) {
+		return string(r.ID), r.Verdict == ""
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkReviewCompleted,
+		domain.ReviewCompletedPayload{ReviewID: domain.ReviewID(ref), Verdict: verdict, Comment: comment}, false)
+}
+
+// RegisterActor records an actor's public key. A registered key can't be
+// replaced; see dsync.Engine.RegisterActor.
+func (w *WorkOps) RegisterActor(ctx context.Context, actorID domain.ActorID, publicKey string, nodeID domain.NodeID) error {
+	return dsync.NewEngineWithLogger(w.Proj.DB, w.Logger()).RegisterActor(ctx, actorID, publicKey, nodeID)
 }

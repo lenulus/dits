@@ -96,6 +96,8 @@ dits work reopen <id>
 dits work status <id> <status>
 ```
 
+The status must belong to the workflow of the item's kind, and the workflow must allow the move. See `dits meta workflow show`.
+
 Status is validated against the meta workflow. Available statuses depend on the work item's kind and its associated workflow.
 
 ### dits work label-add / label-remove
@@ -142,6 +144,14 @@ dits work lease <id>
 
 Leases a work item. Duration determined by meta lease policy for the work kind (default 300s). Fails if already leased.
 
+### dits work lease-renew
+
+```
+dits work lease-renew <id> [--duration <30m>]
+```
+
+Extends your active lease to `--duration` from now (default: the kind's lease policy, 300s). Never shortens a lease. Fails if the lease has expired or belongs to another actor, or if it would exceed the policy's `max_duration_sec` (per renewal) or `max_renewals`. Kinds without a policy allow up to 3600s per renewal and any number of renewals.
+
 ### dits work lease-release
 
 ```
@@ -162,7 +172,7 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 dits work complete <id> [--summary <text>]
 ```
 
-Completes the current execution attempt. Requires an active attempt.
+Completes the current execution attempt. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
 
 ### dits work fail
 
@@ -170,7 +180,7 @@ Completes the current execution attempt. Requires an active attempt.
 dits work fail <id> --error <msg> [--retryable]
 ```
 
-Fails the current execution attempt. `--retryable` signals that a new attempt is appropriate.
+Fails the current execution attempt. `--retryable` signals that a new attempt is appropriate. Without it, the item leaves the ready queue until `dits work reopen`.
 
 ### dits work checkpoint
 
@@ -179,6 +189,8 @@ dits work checkpoint <id> --summary <text> [--progress <float>]
 ```
 
 Records a checkpoint on the current attempt. Progress is 0.0 - 1.0.
+
+Also renews your lease for the default duration and prints when it expires. If the kind's policy sets `max_renewals`, this happens only once less than half the default duration is left. When no renewals remain, the checkpoint is still recorded.
 
 ### dits work block / unblock
 
@@ -217,7 +229,25 @@ Proposes a plan for the work item.
 dits work handoff <id> --to <actor-id> --context <text>
 ```
 
-Hands off the work item to another actor.
+Hands off the work item to another actor. `--to` must be their actor ID (see `dits identity show`), because only that actor can answer.
+
+### dits work handoff-accept / handoff-reject
+
+```
+dits work handoff-accept <id> [--handoff-id <id>] [--comment <text>]
+dits work handoff-reject <id> --reason <text> [--handoff-id <id>]
+```
+
+Answers a handoff addressed to you. Accepting doesn't lease the item. The ID can be left out if only one is pending.
+
+### dits work plan-accept / plan-reject
+
+```
+dits work plan-accept <id> [--plan-id <id>] [--comment <text>]
+dits work plan-reject <id> --reason <text> [--plan-id <id>]
+```
+
+Decides a proposed plan. The ID can be left out if only one is pending.
 
 ### dits work review
 
@@ -226,6 +256,14 @@ dits work review <id> --scope <text>
 ```
 
 Requests a review of the work item (human judgment).
+
+### dits work review-complete
+
+```
+dits work review-complete <id> --verdict <approve|request_changes|reject> [--review-id <id>] [--comment <text>]
+```
+
+Records the reviewer's verdict. `request_changes` and `reject` return completed work to the ready queue. A verdict becomes stale when the item is reopened or another attempt completes. The ID can be left out if only one review is pending.
 
 ### dits work eval-request
 
@@ -283,6 +321,16 @@ Pushes local events to server, pulls remote events, transfers missing blobs in b
 dits remote set <url>
 ```
 
+Changing the URL doesn't carry the access token over: run `dits remote set-token` again.
+
+### dits remote set-token
+
+```
+dits remote set-token [--clear]
+```
+
+Reads the server's access token from standard input and stores it in `.dits/remote-token.json`, readable only by you. It is sent only to the remote configured at the time. The `DITS_TOKEN` environment variable takes precedence and is sent to whichever server you sync with.
+
 ### dits remote show
 
 ```
@@ -318,6 +366,14 @@ dits meta type list
 
 Adds/lists work kinds. Default workflow: `default`.
 
+### dits meta review-policy set
+
+```
+dits meta review-policy set <kind> <approvals>
+```
+
+Requires that many approvals (`dits work review-complete --verdict approve`) before items of a kind can be closed. `0` removes the requirement. See section 7.5 of the spec for what counts.
+
 ### dits meta workflow show / list
 
 ```
@@ -351,5 +407,9 @@ dits-server [flags]
 | `--db` | `dits-server.db` | SQLite database path |
 | `--blobs` | `./blobs` | Blob storage directory |
 | `--project` | (required) | Project key |
+| `--signature-mode` | `warn` | `warn` logs events whose signature can't be verified, `reject` refuses them, `ignore` doesn't check |
+| `--token-file` | (none) | File holding an access token that clients must present. The `DITS_SERVER_TOKEN` environment variable works too. With neither, anyone who can reach the server can use it |
+
+The token is sent in plain text over `http://`. Put a TLS proxy in front of the server unless the network is trusted.
 
 Graceful shutdown on SIGINT/SIGTERM with 10-second drain timeout.

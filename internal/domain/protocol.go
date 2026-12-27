@@ -82,6 +82,9 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 		}
 		var p LeaseRenewedPayload
 		if err := json.Unmarshal(e.Payload, &p); err == nil {
+			if p.LeaseID != "" && wi.LeaseID != nil && p.LeaseID != *wi.LeaseID {
+				return fmt.Errorf("cannot renew lease: lease ID %s does not match active lease %s", p.LeaseID, *wi.LeaseID)
+			}
 			if p.Generation <= wi.LeaseGeneration {
 				return fmt.Errorf("cannot renew lease: generation %d is not greater than current %d", p.Generation, wi.LeaseGeneration)
 			}
@@ -242,6 +245,54 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 		}
 	}
 
+	return validateUndecided(e, wi)
+}
+
+// validateUndecided rejects a second decision on a plan, handoff or review,
+// and an answer to a handoff from anyone but its recipient.
+func validateUndecided(e Event, wi *WorkItem) error {
+	if wi == nil {
+		return nil
+	}
+	switch e.Type {
+	case EventWorkPlanAccepted, EventWorkPlanRejected:
+		var p struct {
+			PlanEventID EventID `json:"plan_event_id"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil {
+			for _, plan := range wi.Plans {
+				if plan.EventID == p.PlanEventID && plan.Status != DecisionPending {
+					return fmt.Errorf("plan %s is already %s", plan.EventID, plan.Status)
+				}
+			}
+		}
+	case EventWorkHandoffAccepted, EventWorkHandoffRejected:
+		var p struct {
+			HandoffID HandoffID `json:"handoff_id"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil {
+			for _, h := range wi.Handoffs {
+				if h.ID != p.HandoffID {
+					continue
+				}
+				if h.Status != DecisionPending {
+					return fmt.Errorf("handoff %s is already %s", h.ID, h.Status)
+				}
+				if h.To != e.ActorID {
+					return fmt.Errorf("handoff %s is addressed to %s, not %s", h.ID, h.To, e.ActorID)
+				}
+			}
+		}
+	case EventWorkReviewCompleted:
+		var p ReviewCompletedPayload
+		if json.Unmarshal(e.Payload, &p) == nil {
+			for _, r := range wi.Reviews {
+				if r.ID == p.ReviewID && r.Verdict != "" {
+					return fmt.Errorf("review %s is already complete (%s)", r.ID, r.Verdict)
+				}
+			}
+		}
+	}
 	return nil
 }
 

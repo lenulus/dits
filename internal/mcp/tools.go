@@ -57,7 +57,8 @@ func redactedArgs(args map[string]any) map[string]any {
 		"eval_id": true, "eval_ref": true, "type": true, "title": true,
 		"server": true, "claimed_by": true, "blocked": true,
 		"include_closed": true, "ready": true, "retryable": true,
-		"progress": true, "confidence": true,
+		"progress": true, "confidence": true, "duration_secs": true,
+		"plan_id": true, "handoff_id": true, "review_id": true,
 	}
 	out := make(map[string]any, len(allow))
 	for k, v := range args {
@@ -278,7 +279,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			"role/role_actor, taxonomy/node, alignment, limit/offset)."),
 		mcp.WithString("status", mcp.Description("Filter by status")),
 		mcp.WithString("kind", mcp.Description("Filter by kind")),
-		mcp.WithBoolean("ready", mcp.Description("Only items that are ready (unleased, unblocked, open)")),
+		mcp.WithBoolean("ready", mcp.Description("Only items that are ready (unleased, unblocked, open, and not already completed)")),
 		mcp.WithString("claimed_by", mcp.Description("Filter by lease holder actor ID")),
 		mcp.WithBoolean("blocked", mcp.Description("Filter by blocked state")),
 		mcp.WithBoolean("include_closed", mcp.Description("Include closed items")),
@@ -542,6 +543,22 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
+	s.AddTool(mcp.NewTool("dits_work_lease_renew",
+		mcp.WithDescription("Extend your active lease. Call before it expires, and before any step that may outlast it. Never shortens a lease."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithNumber("duration_secs", mcp.Description("Seconds from now until expiry. Defaults to the kind's lease policy; capped by its maximum.")),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, errR, _ := resolveID(ctx, w, req)
+		if errR != nil {
+			return errR, nil
+		}
+		res, err := w.LeaseRenew(ctx, id, req.GetInt("duration_secs", 0))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(res)
+	}))
+
 	s.AddTool(mcp.NewTool("dits_work_lease_release",
 		mcp.WithDescription("Release the current lease on a work item."),
 		mcp.WithString("id", mcp.Required()),
@@ -574,7 +591,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_checkpoint",
-		mcp.WithDescription("Record progress on the current attempt."),
+		mcp.WithDescription("Record progress on the current attempt and renew your lease. Check LeaseExpiresAt in the result: the kind's policy may limit renewals."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary", mcp.Required()),
 		mcp.WithNumber("progress", mcp.DefaultNumber(0)),
@@ -591,7 +608,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_complete",
-		mcp.WithDescription("Complete the current attempt."),
+		mcp.WithDescription("Complete the current attempt. The item leaves the ready queue but is not closed; a fail/partial eval, discard or reopen returns it."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary"),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -610,7 +627,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithDescription("Fail the current attempt."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("error", mcp.Required()),
-		mcp.WithBoolean("retryable"),
+		mcp.WithBoolean("retryable", mcp.Description("True if another attempt could succeed. If false (the default), the item leaves the ready queue until it is reopened.")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -811,6 +828,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
+	registerDecisionTools(s, cfg)
+
 	s.AddTool(mcp.NewTool("dits_work_link",
 		mcp.WithDescription("Add a relation (depends_on, relates_to, etc.) between work items."),
 		mcp.WithString("id", mcp.Required()),
@@ -966,7 +985,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_close",
-		mcp.WithDescription("Close a work item."),
+		mcp.WithDescription("Close a work item. Fails if its kind requires approvals (see dits_meta_show) and it doesn't have enough: request one with dits_work_review."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -981,7 +1000,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_reopen",
-		mcp.WithDescription("Reopen a closed work item."),
+		mcp.WithDescription("Reopen a closed work item, or return completed or permanently failed work to the ready queue."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -1194,7 +1213,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	// ---------- Identity ----------
 
 	s.AddTool(mcp.NewTool("dits_actor_register",
-		mcp.WithDescription("Register (or update) an actor's public key and optional node ID."),
+		mcp.WithDescription("Register an actor's public key and optional node ID. A registered key can't be replaced by a different one."),
 		mcp.WithString("actor_id", mcp.Required()),
 		mcp.WithString("public_key", mcp.Required()),
 		mcp.WithString("node_id"),
@@ -1203,7 +1222,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		if actorID == "" {
 			return mcp.NewToolResultError("actor_id is required"), nil
 		}
-		if err := w.Proj.DB.RegisterActor(ctx, domain.ActorID(actorID),
+		if err := w.RegisterActor(ctx, domain.ActorID(actorID),
 			req.GetString("public_key", ""), domain.NodeID(req.GetString("node_id", ""))); err != nil {
 			return errResult(err)
 		}

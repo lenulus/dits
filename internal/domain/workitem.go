@@ -46,6 +46,8 @@ type WorkItem struct {
 	CurrentAttempt     *AttemptID
 	Blocked            bool
 	BlockedReason      string
+	FailedAttempt      *AttemptID // latest attempt to finish, if it failed and must not be retried until reopened
+	CompletedAttempt   *AttemptID // completed attempt whose result stands; nil if none or sent back for rework
 	RetainedOutcomeRef *string // subject ref of the currently retained output
 
 	// Timestamps
@@ -64,6 +66,9 @@ type WorkItem struct {
 	Attempts     []ExecutionAttempt
 	Evals        []Eval
 	Outcomes     []Outcome
+	Plans        []Plan
+	Handoffs     []Handoff
+	Reviews      []Review
 
 	// Classification & role coordination (RE substrate).
 	Classifications []Classification
@@ -87,6 +92,10 @@ type WorkItem struct {
 
 	EventCount int
 	HeadEvents []EventID
+
+	// retainedSinceCompletion is reducer scratch state: an outcome was retained
+	// after the latest completion. See rejectCompletion.
+	retainedSinceCompletion bool
 }
 
 // Stage is one materialized entry of a work item's staged delivery timeline.
@@ -244,4 +253,79 @@ type Outcome struct {
 	EvalRef     string // optional — eval that informed this decision
 	ActorID     ActorID
 	Timestamp   time.Time
+}
+
+// Decision states shared by plans, handoffs and reviews.
+const (
+	DecisionPending  = "pending"
+	DecisionAccepted = "accepted"
+	DecisionRejected = "rejected"
+)
+
+// Review verdicts.
+const (
+	VerdictApprove        = "approve"
+	VerdictRequestChanges = "request_changes"
+	VerdictReject         = "reject"
+)
+
+// Plan is a proposed plan and the decision on it. It is identified by the
+// event that proposed it.
+type Plan struct {
+	EventID    EventID
+	Summary    string
+	Plan       string
+	ProposedBy ActorID
+	ProposedAt time.Time
+	Status     string // pending, accepted, rejected
+	DecidedBy  ActorID
+	Comment    string // acceptance comment or rejection reason
+}
+
+// Handoff is an offer of the work item to another actor and their answer.
+type Handoff struct {
+	ID       HandoffID
+	From     ActorID
+	To       ActorID
+	Context  string
+	OfferedAt time.Time
+	Status   string // pending, accepted, rejected
+	Comment  string // acceptance comment or rejection reason
+}
+
+// Review is a request for human judgment and the verdict given.
+type Review struct {
+	ID          ReviewID
+	Scope       string
+	RequestedBy ActorID
+	RequestedAt time.Time
+	Verdict     string // empty while pending; approve, request_changes, reject
+	ReviewedBy  ActorID
+	ReviewedAt  *time.Time
+	Comment     string
+	Stale       bool // the work was redone or reopened after this verdict
+}
+
+// Approvals counts the reviewers whose latest verdict approves the current
+// version of the work. Actors who worked on the item can't approve it.
+func (wi *WorkItem) Approvals() int {
+	latest := map[ActorID]Review{}
+	for _, r := range wi.Reviews {
+		if r.ReviewedAt == nil {
+			continue
+		}
+		if prev, ok := latest[r.ReviewedBy]; !ok || !r.ReviewedAt.Before(*prev.ReviewedAt) {
+			latest[r.ReviewedBy] = r
+		}
+	}
+	for _, a := range wi.Attempts {
+		delete(latest, a.ActorID)
+	}
+	n := 0
+	for _, r := range latest {
+		if r.Verdict == VerdictApprove && !r.Stale {
+			n++
+		}
+	}
+	return n
 }

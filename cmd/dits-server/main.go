@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,7 +16,29 @@ import (
 	"github.com/lenulus/pf/internal/logging"
 	"github.com/lenulus/pf/internal/server"
 	"github.com/lenulus/pf/internal/store/sqlite"
+	dsync "github.com/lenulus/pf/internal/sync"
 )
+
+// tokenEnv holds the access token when --token-file isn't used. There is no
+// flag for the token itself because other users can see command lines.
+const tokenEnv = "DITS_SERVER_TOKEN"
+
+// loadToken returns the access token to require, or "" for none. Naming a token
+// file that is missing or empty is an error, not an open server.
+func loadToken(path string) (string, error) {
+	if path == "" {
+		return strings.TrimSpace(os.Getenv(tokenEnv)), nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading token file: %w", err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", fmt.Errorf("token file %s is empty", path)
+	}
+	return token, nil
+}
 
 func main() {
 	addr := flag.String("addr", ":8484", "listen address")
@@ -23,6 +46,7 @@ func main() {
 	blobDir := flag.String("blobs", "./blobs", "blob storage directory")
 	projectKey := flag.String("project", "", "project key (required)")
 	signatureMode := flag.String("signature-mode", "warn", "signature enforcement: warn, reject, or ignore")
+	tokenFile := flag.String("token-file", "", "file holding an access token clients must present (default: $"+tokenEnv+"; neither: no token required)")
 	logLevel := flag.String("log-level", "info", "log level: error, warn, info, debug, trace")
 	logFormat := flag.String("log-format", "text", "log format: text or json")
 	flag.Parse()
@@ -32,7 +56,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	switch *signatureMode {
+	case dsync.SignatureModeWarn, dsync.SignatureModeReject, dsync.SignatureModeIgnore:
+	default:
+		fmt.Fprintf(os.Stderr, "error: unknown --signature-mode %q: use warn, reject or ignore\n", *signatureMode)
+		os.Exit(2)
+	}
+
 	level, err := logging.Parse(*logLevel)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(2)
+	}
+	token, err := loadToken(*tokenFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(2)
@@ -69,6 +105,7 @@ func main() {
 
 	srv := server.New(db, blobs, logger)
 	srv.SetSignatureMode(*signatureMode)
+	srv.SetAuthToken(token)
 	httpSrv := &http.Server{
 		Addr:    *addr,
 		Handler: srv,
@@ -90,7 +127,7 @@ func main() {
 		close(done)
 	}()
 
-	logger.Info("dits-server starting", "addr", *addr, "project", *projectKey)
+	logger.Info("dits-server starting", "addr", *addr, "project", *projectKey, "token_required", token != "")
 	if err := httpSrv.ListenAndServe(); err != http.ErrServerClosed {
 		logger.Error("server error", "error", err)
 		os.Exit(1)

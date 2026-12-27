@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/lenulus/pf/internal/workops"
 	"github.com/spf13/cobra"
@@ -32,6 +36,9 @@ var syncCmd = &cobra.Command{
 		fmt.Printf("  Pulled %d events\n", res.Pulled)
 		if res.NewSharedIDs > 0 {
 			fmt.Printf("  %d new shared IDs assigned\n", res.NewSharedIDs)
+		}
+		for _, c := range res.Renumbered {
+			fmt.Printf("  Renumbered %s -> %s: %s\n", c.Old, c.New, c.Title)
 		}
 		if res.BlobsUploaded > 0 {
 			fmt.Printf("  Uploaded %d blobs\n", res.BlobsUploaded)
@@ -69,6 +76,45 @@ var remoteSetCmd = &cobra.Command{
 	},
 }
 
+var remoteSetTokenCmd = &cobra.Command{
+	Use:   "set-token",
+	Short: "Store the remote server's access token, read from standard input",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		clear, _ := cmd.Flags().GetBool("clear")
+		proj, err := loadProject()
+		if err != nil {
+			return err
+		}
+		defer proj.DB.Close()
+
+		if clear {
+			if err := proj.SaveRemoteToken("", ""); err != nil {
+				return err
+			}
+			fmt.Println("Access token removed.")
+			return nil
+		}
+		if proj.Config.ServerURL == "" {
+			return fmt.Errorf("no remote configured; run 'dits remote set <url>' first")
+		}
+		fmt.Fprint(os.Stderr, "Access token: ")
+		line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		token := strings.TrimSpace(line)
+		if token == "" {
+			return fmt.Errorf("no token given; use --clear to remove the stored one")
+		}
+		if err := proj.SaveRemoteToken(proj.Config.ServerURL, token); err != nil {
+			return fmt.Errorf("saving token: %w", err)
+		}
+		fmt.Printf("Access token saved for %s\n", proj.Config.ServerURL)
+		return nil
+	},
+}
+
 var remoteShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Show remote server URL",
@@ -92,6 +138,8 @@ func init() {
 	syncCmd.Flags().StringP("server", "s", "", "Server URL (overrides config)")
 
 	remoteCmd.AddCommand(remoteSetCmd)
+	remoteSetTokenCmd.Flags().Bool("clear", false, "Remove the stored token")
+	remoteCmd.AddCommand(remoteSetTokenCmd)
 	remoteCmd.AddCommand(remoteShowCmd)
 }
 

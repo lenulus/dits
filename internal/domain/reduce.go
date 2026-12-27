@@ -36,6 +36,9 @@ func Reduce(events []Event) (*WorkItem, error) {
 		Attempts:     []ExecutionAttempt{},
 		Evals:        []Eval{},
 		Outcomes:     []Outcome{},
+		Plans:        []Plan{},
+		Handoffs:     []Handoff{},
+		Reviews:      []Review{},
 
 		Classifications: []Classification{},
 		RoleBindings:    []RoleBinding{},
@@ -79,6 +82,9 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			wi.Kind = "task"
 		}
 		wi.Status = "open"
+		if p.Status != "" {
+			wi.Status = p.Status
+		}
 		wi.Priority = "medium"
 		wi.CreatedBy = e.ActorID
 		wi.CreatedAt = e.Timestamp
@@ -106,6 +112,8 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			return err
 		}
 		wi.Status = p.To
+		wi.CompletedAttempt = nil // an explicit status now decides readiness
+		wi.FailedAttempt = nil
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkPrioritySet:
@@ -177,8 +185,20 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkReopened:
+		var p ReopenedPayload
+		if len(e.Payload) > 0 {
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return err
+			}
+		}
 		wi.Status = "open"
+		if p.Status != "" {
+			wi.Status = p.Status
+		}
 		wi.ClosedAt = nil
+		wi.CompletedAttempt = nil
+		wi.FailedAttempt = nil
+		staleReviews(wi)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Execution / Ownership ---
@@ -200,10 +220,12 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		wi.LeaseHolder = nil
-		wi.LeaseExpiresAt = nil
-		wi.LeaseID = nil
-		wi.LeaseGeneration = 0
+		if holdsLease(wi, e.ActorID, p.LeaseID) {
+			wi.LeaseHolder = nil
+			wi.LeaseExpiresAt = nil
+			wi.LeaseID = nil
+			wi.LeaseGeneration = 0
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkLeaseRenewed:
@@ -211,8 +233,10 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		wi.LeaseExpiresAt = &p.LeaseExpiresAt
-		wi.LeaseGeneration = p.Generation
+		if holdsLease(wi, e.ActorID, p.LeaseID) {
+			wi.LeaseExpiresAt = &p.LeaseExpiresAt
+			wi.LeaseGeneration = p.Generation
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkExecutionStarted:
@@ -240,6 +264,10 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "completed"
+			wi.CompletedAttempt = &p.AttemptID
+			wi.FailedAttempt = nil
+			wi.retainedSinceCompletion = false
+			staleReviews(wi)
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
@@ -252,6 +280,10 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "failed"
+			wi.FailedAttempt = nil
+			if !p.Retryable {
+				wi.FailedAttempt = &p.AttemptID
+			}
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
@@ -380,14 +412,15 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Planning / Decision ---
-	// These events are recorded in the DAG but not materialized into sub-entity
-	// collections. They update UpdatedAt only.
-
 	case EventWorkPlanProposed:
 		var p PlanProposedPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		wi.Plans = append(wi.Plans, Plan{
+			EventID: e.ID, Summary: p.Summary, Plan: p.Plan,
+			ProposedBy: e.ActorID, ProposedAt: e.Timestamp, Status: DecisionPending,
+		})
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkPlanAccepted:
@@ -395,6 +428,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		decidePlan(wi, p.PlanEventID, DecisionAccepted, e.ActorID, p.Comment)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkPlanRejected:
@@ -402,6 +436,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		decidePlan(wi, p.PlanEventID, DecisionRejected, e.ActorID, p.Reason)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkStepAdded:
@@ -419,20 +454,34 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Handoff / Review ---
-	// These events are recorded in the DAG but not materialized into sub-entity
-	// collections. They update UpdatedAt only.
-
 	case EventWorkReviewRequested:
 		var p ReviewRequestedPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		wi.Reviews = append(wi.Reviews, Review{
+			ID: p.ReviewID, Scope: p.Scope, RequestedBy: e.ActorID, RequestedAt: e.Timestamp,
+		})
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkReviewCompleted:
 		var p ReviewCompletedPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
+		}
+		for i := range wi.Reviews {
+			if rv := &wi.Reviews[i]; rv.ID == p.ReviewID {
+				t := e.Timestamp
+				rv.ReviewedAt = &t
+				rv.Verdict, rv.ReviewedBy, rv.Comment, rv.Stale = p.Verdict, e.ActorID, p.Comment, false
+			}
+		}
+		// Like an eval, a verdict decides whether completed work stands.
+		switch p.Verdict {
+		case VerdictApprove:
+			acceptCompletion(wi, "", "")
+		case VerdictRequestChanges, VerdictReject:
+			wi.CompletedAttempt = nil
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
@@ -441,6 +490,10 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		wi.Handoffs = append(wi.Handoffs, Handoff{
+			ID: p.HandoffID, From: e.ActorID, To: p.To, Context: p.Context,
+			OfferedAt: e.Timestamp, Status: DecisionPending,
+		})
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkHandoffAccepted:
@@ -448,6 +501,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		decideHandoff(wi, p.HandoffID, e.ActorID, DecisionAccepted, p.Comment)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkHandoffRejected:
@@ -455,6 +509,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		decideHandoff(wi, p.HandoffID, e.ActorID, DecisionRejected, p.Reason)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Eval ---
@@ -483,6 +538,12 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			ProducedBy:  p.ProducedBy,
 			Timestamp:   e.Timestamp,
 		})
+		switch p.Verdict {
+		case "pass":
+			acceptCompletion(wi, p.SubjectKind, p.SubjectRef)
+		case "fail", "partial":
+			rejectCompletion(wi, p.SubjectKind, p.SubjectRef)
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Outcome ---
@@ -498,6 +559,8 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			ActorID: e.ActorID, Timestamp: e.Timestamp,
 		})
 		wi.RetainedOutcomeRef = &p.SubjectRef
+		wi.retainedSinceCompletion = true
+		acceptCompletion(wi, p.SubjectKind, p.SubjectRef)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkOutcomeDiscarded:
@@ -513,7 +576,9 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		// If the discarded ref is the currently retained one, clear it.
 		if wi.RetainedOutcomeRef != nil && *wi.RetainedOutcomeRef == p.SubjectRef {
 			wi.RetainedOutcomeRef = nil
+			wi.retainedSinceCompletion = false
 		}
+		rejectCompletion(wi, p.SubjectKind, p.SubjectRef)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Relation / Artifact ---
@@ -731,6 +796,84 @@ func setAckSide(a *Ack, who string, state AckState) {
 }
 
 // --- Operational Lineage ---
+
+func decidePlan(wi *WorkItem, id EventID, status string, by ActorID, comment string) {
+	for i := range wi.Plans {
+		if p := &wi.Plans[i]; p.EventID == id {
+			p.Status, p.DecidedBy, p.Comment = status, by, comment
+		}
+	}
+}
+
+// decideHandoff ignores answers from anyone but the recipient.
+func decideHandoff(wi *WorkItem, id HandoffID, by ActorID, status, comment string) {
+	for i := range wi.Handoffs {
+		if h := &wi.Handoffs[i]; h.ID == id && h.To == by {
+			h.Status, h.Comment = status, comment
+		}
+	}
+}
+
+// staleReviews marks existing verdicts as given on an earlier version of the
+// work.
+func staleReviews(wi *WorkItem) {
+	for i := range wi.Reviews {
+		if wi.Reviews[i].Verdict != "" {
+			wi.Reviews[i].Stale = true
+		}
+	}
+}
+
+// holdsLease reports whether a renewal or release by actor applies to the
+// current lease. It doesn't if a concurrent lease superseded the one the actor
+// held: the loser must not be able to change the winner's lease. leaseID may be
+// empty, as in releases from older clients.
+func holdsLease(wi *WorkItem, actor ActorID, leaseID LeaseID) bool {
+	return wi.LeaseHolder != nil && *wi.LeaseHolder == actor &&
+		(leaseID == "" || wi.LeaseID == nil || leaseID == *wi.LeaseID)
+}
+
+// rejectCompletion sends completed work back for rework after a negative
+// verdict or a discard. A judgment on some other attempt has no effect. One on
+// an artifact (or an unspecified subject) is ignored once another output has
+// been retained: that is how a candidate is selected, not a rejection.
+func rejectCompletion(wi *WorkItem, subjectKind, subjectRef string) {
+	if wi.CompletedAttempt == nil {
+		return
+	}
+	switch {
+	case subjectKind == "attempt" && subjectRef != "":
+		if subjectRef != string(*wi.CompletedAttempt) {
+			return
+		}
+	case subjectKind == "attempt" || subjectKind == "artifact" || subjectKind == "work_item" || subjectKind == "":
+		if wi.retainedSinceCompletion {
+			return
+		}
+	default: // e.g. finding, plan
+		return
+	}
+	wi.CompletedAttempt = nil
+}
+
+// acceptCompletion reverses an earlier rejectCompletion when a later judgment
+// is positive. It has no effect if no matching attempt completed.
+func acceptCompletion(wi *WorkItem, subjectKind, subjectRef string) {
+	if wi.CompletedAttempt != nil || len(wi.Attempts) == 0 {
+		return
+	}
+	var a *ExecutionAttempt
+	switch {
+	case subjectKind == "attempt" && subjectRef != "":
+		a = findAttempt(wi.Attempts, AttemptID(subjectRef))
+	case subjectKind == "attempt" || subjectKind == "artifact" || subjectKind == "work_item" || subjectKind == "":
+		a = &wi.Attempts[len(wi.Attempts)-1]
+	}
+	if a != nil && a.Status == "completed" {
+		id := a.AttemptID
+		wi.CompletedAttempt = &id
+	}
+}
 
 // resolveOperationalLineage computes which execution attempts belong to the
 // winning lease lineage and marks them as authoritative. Attempts started by

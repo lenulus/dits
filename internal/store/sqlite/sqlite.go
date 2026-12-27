@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,12 @@ func (s *Store) migrate() error {
 	s.addColumnIfNotExists("work_items", "retained_outcome_ref", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_id", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_generation", "INTEGER DEFAULT 0")
+	s.addColumnIfNotExists("work_items", "completed_attempt", "TEXT")
+	s.addColumnIfNotExists("work_items", "failed_attempt", "TEXT")
+	// Small, always loaded with the item and never queried: stored as JSON.
+	s.addColumnIfNotExists("work_items", "plans", "TEXT")
+	s.addColumnIfNotExists("work_items", "handoffs", "TEXT")
+	s.addColumnIfNotExists("work_items", "reviews", "TEXT")
 
 	// RE substrate / ACK collections are stored as JSON blobs on the row.
 	// These collections are small, queried as whole sets, and have no
@@ -82,7 +89,47 @@ func (s *Store) migrate() error {
 	s.addColumnIfNotExists("work_items", "fields_json", "TEXT")
 	s.addColumnIfNotExists("work_items", "stages_json", "TEXT")
 
-	return nil
+	return s.backfill()
+}
+
+// derivedStateVersion is bumped when the reducer starts producing state that
+// existing rows lack. Opening an older database re-reduces every work item.
+//
+//	1: completed_attempt
+//	2: plans, handoffs, reviews
+//	3: failed_attempt
+//	4: when each review was completed
+const derivedStateVersion = 4
+
+func (s *Store) backfill() error {
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= derivedStateVersion {
+		return nil
+	}
+
+	ctx := context.Background()
+	items, err := s.ListWorkItems(ctx, store.WorkItemFilter{})
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		events, err := s.GetEventsForWorkItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		wi, err := domain.Reduce(domain.CausalOrder(events))
+		if err != nil {
+			continue // keep the existing row rather than refuse to open
+		}
+		if err := s.UpsertWorkItem(ctx, wi); err != nil { // keeps the shared ID
+			return err
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, derivedStateVersion))
+	return err
 }
 
 func (s *Store) addColumnIfNotExists(table, column, colType string) {
@@ -319,11 +366,14 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO work_items (id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
-		  current_attempt, blocked, blocked_reason, retained_outcome_ref,
+		  current_attempt, blocked, blocked_reason, retained_outcome_ref, completed_attempt, failed_attempt,
+		  plans, handoffs, reviews,
 		  created_by, created_at, updated_at, closed_at, event_count)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
-		   shared_id = excluded.shared_id,
+		   -- Never overwrite: a caller holding a stale copy must not undo a
+		   -- renumbering. ApplySharedIDs is the only way to change a shared ID.
+		   shared_id = COALESCE(work_items.shared_id, excluded.shared_id),
 		   kind = excluded.kind,
 		   title = excluded.title,
 		   body = excluded.body,
@@ -337,12 +387,18 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 		   blocked = excluded.blocked,
 		   blocked_reason = excluded.blocked_reason,
 		   retained_outcome_ref = excluded.retained_outcome_ref,
+		   completed_attempt = excluded.completed_attempt,
+		   failed_attempt = excluded.failed_attempt,
+		   plans = excluded.plans,
+		   handoffs = excluded.handoffs,
+		   reviews = excluded.reviews,
 		   updated_at = excluded.updated_at,
 		   closed_at = excluded.closed_at,
 		   event_count = excluded.event_count`,
 		wi.ID, sharedID, wi.Kind, wi.Title, wi.Body, wi.Status, wi.Priority,
 		leaseHolder, leaseExpiresAt, wi.LeaseID, wi.LeaseGeneration,
-		currentAttempt, boolToInt(wi.Blocked), wi.BlockedReason, wi.RetainedOutcomeRef,
+		currentAttempt, boolToInt(wi.Blocked), wi.BlockedReason, wi.RetainedOutcomeRef, wi.CompletedAttempt, wi.FailedAttempt,
+		jsonColumn(wi.Plans), jsonColumn(wi.Handoffs), jsonColumn(wi.Reviews),
 		wi.CreatedBy, wi.CreatedAt.UTC().Format(time.RFC3339Nano),
 		wi.UpdatedAt.UTC().Format(time.RFC3339Nano), closedAt, wi.EventCount,
 	)
@@ -582,7 +638,7 @@ func (s *Store) GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, created_by, created_at, updated_at, closed_at, event_count
+		  retained_outcome_ref, completed_attempt, failed_attempt, plans, handoffs, reviews, created_by, created_at, updated_at, closed_at, event_count
 		 FROM work_items WHERE id = ?`, id)
 	return s.scanWorkItem(ctx, row)
 }
@@ -592,7 +648,7 @@ func (s *Store) GetWorkItemBySharedID(ctx context.Context, id domain.SharedID) (
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, created_by, created_at, updated_at, closed_at, event_count
+		  retained_outcome_ref, completed_attempt, failed_attempt, plans, handoffs, reviews, created_by, created_at, updated_at, closed_at, event_count
 		 FROM work_items WHERE shared_id = ?`, id)
 	return s.scanWorkItem(ctx, row)
 }
@@ -601,7 +657,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 	query := `SELECT w.id, w.shared_id, w.kind, w.title, w.body, w.status, w.priority,
 	  w.lease_holder, w.lease_expires_at, w.lease_id, w.lease_generation,
 	  w.current_attempt, w.blocked, w.blocked_reason,
-	  w.retained_outcome_ref, w.created_by, w.created_at, w.updated_at, w.closed_at, w.event_count
+	  w.retained_outcome_ref, w.completed_attempt, w.failed_attempt, w.plans, w.handoffs, w.reviews, w.created_by, w.created_at, w.updated_at, w.closed_at, w.event_count
 	  FROM work_items w`
 	var conditions []string
 	var args []any
@@ -699,13 +755,26 @@ func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItem
 		return "", err
 	}
 
+	// Skip numbers already taken, e.g. by items pulled from the server.
+	var sharedID domain.SharedID
+	for {
+		sharedID = domain.SharedID(fmt.Sprintf("%s-%d", projectKey, nextID))
+		var taken bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM work_items WHERE shared_id = ?)`, sharedID).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			break
+		}
+		nextID++
+	}
+
 	_, err = tx.ExecContext(ctx,
-		`UPDATE shared_id_counter SET next_id = next_id + 1 WHERE project_key = ?`, projectKey)
+		`UPDATE shared_id_counter SET next_id = ? WHERE project_key = ?`, nextID+1, projectKey)
 	if err != nil {
 		return "", err
 	}
-
-	sharedID := domain.SharedID(fmt.Sprintf("%s-%d", projectKey, nextID))
 
 	_, err = tx.ExecContext(ctx, `UPDATE work_items SET shared_id = ? WHERE id = ?`, sharedID, workItemID)
 	if err != nil {
@@ -716,6 +785,128 @@ func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItem
 		return "", err
 	}
 	return sharedID, nil
+}
+
+func (s *Store) GetSharedIDs(ctx context.Context) (map[domain.WorkItemID]domain.SharedID, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, shared_id FROM work_items WHERE shared_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := make(map[domain.WorkItemID]domain.SharedID)
+	for rows.Next() {
+		var id domain.WorkItemID
+		var sharedID domain.SharedID
+		if err := rows.Scan(&id, &sharedID); err != nil {
+			return nil, err
+		}
+		ids[id] = sharedID
+	}
+	return ids, rows.Err()
+}
+
+// ApplySharedIDs makes the given server assignments authoritative. A local
+// item the server doesn't know yet keeps its provisional ID unless the server
+// gave that ID to another item, in which case it moves to a free number.
+func (s *Store) ApplySharedIDs(ctx context.Context, assigned map[domain.WorkItemID]domain.SharedID) ([]store.SharedIDChange, error) {
+	if len(assigned) == 0 {
+		return nil, nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	// Highest number in use per project key, across server and local IDs.
+	maxNum := make(map[string]int)
+	note := func(id domain.SharedID) {
+		if key, n, ok := splitSharedID(id); ok && n > maxNum[key] {
+			maxNum[key] = n
+		}
+	}
+	serverOwned := make(map[domain.SharedID]bool, len(assigned))
+	for _, id := range assigned {
+		serverOwned[id] = true
+		note(id)
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, title, COALESCE(shared_id, '') FROM work_items ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var changes []store.SharedIDChange
+	var displaced []int // indexes into changes that still need a new number
+	for rows.Next() {
+		var c store.SharedIDChange
+		if err := rows.Scan(&c.WorkItemID, &c.Title, &c.Old); err != nil {
+			return nil, err
+		}
+		note(c.Old)
+		if id, ok := assigned[c.WorkItemID]; ok {
+			if id != c.Old {
+				c.New = id
+				changes = append(changes, c)
+			}
+		} else if serverOwned[c.Old] {
+			displaced = append(displaced, len(changes))
+			changes = append(changes, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	for _, i := range displaced {
+		key, _, ok := splitSharedID(changes[i].Old)
+		if !ok {
+			return nil, fmt.Errorf("malformed shared ID %q", changes[i].Old)
+		}
+		maxNum[key]++
+		changes[i].New = domain.SharedID(fmt.Sprintf("%s-%d", key, maxNum[key]))
+	}
+
+	// Clear first so that swaps don't trip the UNIQUE constraint.
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE work_items SET shared_id = NULL WHERE id = ?`, c.WorkItemID); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE work_items SET shared_id = ? WHERE id = ?`, c.New, c.WorkItemID); err != nil {
+			return nil, fmt.Errorf("assigning shared ID %s to %s: %w", c.New, c.WorkItemID, err)
+		}
+	}
+
+	// Number future local items after everything seen so far.
+	for key, n := range maxNum {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO shared_id_counter (project_key, next_id) VALUES (?, ?)
+			 ON CONFLICT(project_key) DO UPDATE SET next_id = MAX(next_id, excluded.next_id)`, key, n+1); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return changes, nil
+}
+
+// splitSharedID splits "PROJ-42" into ("PROJ", 42).
+func splitSharedID(id domain.SharedID) (key string, n int, ok bool) {
+	i := strings.LastIndex(string(id), "-")
+	if i < 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(string(id[i+1:]))
+	return string(id[:i]), n, err == nil
 }
 
 // --- MetaStore ---
@@ -823,14 +1014,14 @@ func scanEventRows(rows *sql.Rows) (*domain.Event, error) {
 
 func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkItem, error) {
 	wi := &domain.WorkItem{}
-	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef sql.NullString
+	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt, failedAttempt, plans, handoffs, reviews sql.NullString
 	var createdAt, updatedAt string
 	var blocked int
 
 	err := row.Scan(&wi.ID, &sharedID, &wi.Kind, &wi.Title, &wi.Body, &wi.Status, &wi.Priority,
 		&leaseHolder, &leaseExpiresAt, &leaseIDStr, &wi.LeaseGeneration,
 		&currentAttempt, &blocked, &wi.BlockedReason,
-		&retainedOutcomeRef, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
+		&retainedOutcomeRef, &completedAttempt, &failedAttempt, &plans, &handoffs, &reviews, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -868,6 +1059,17 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 		s := retainedOutcomeRef.String
 		wi.RetainedOutcomeRef = &s
 	}
+	if completedAttempt.Valid {
+		a := domain.AttemptID(completedAttempt.String)
+		wi.CompletedAttempt = &a
+	}
+	if failedAttempt.Valid {
+		a := domain.AttemptID(failedAttempt.String)
+		wi.FailedAttempt = &a
+	}
+	if err := scanJSONColumns(wi, plans, handoffs, reviews); err != nil {
+		return nil, err
+	}
 
 	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
 		return nil, err
@@ -878,14 +1080,14 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 
 func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.WorkItem, error) {
 	wi := &domain.WorkItem{}
-	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef sql.NullString
+	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt, failedAttempt, plans, handoffs, reviews sql.NullString
 	var createdAt, updatedAt string
 	var blocked int
 
 	err := rows.Scan(&wi.ID, &sharedID, &wi.Kind, &wi.Title, &wi.Body, &wi.Status, &wi.Priority,
 		&leaseHolder, &leaseExpiresAt, &leaseIDStr, &wi.LeaseGeneration,
 		&currentAttempt, &blocked, &wi.BlockedReason,
-		&retainedOutcomeRef, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
+		&retainedOutcomeRef, &completedAttempt, &failedAttempt, &plans, &handoffs, &reviews, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
 	if err != nil {
 		return nil, err
 	}
@@ -920,6 +1122,17 @@ func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.W
 		s := retainedOutcomeRef.String
 		wi.RetainedOutcomeRef = &s
 	}
+	if completedAttempt.Valid {
+		a := domain.AttemptID(completedAttempt.String)
+		wi.CompletedAttempt = &a
+	}
+	if failedAttempt.Valid {
+		a := domain.AttemptID(failedAttempt.String)
+		wi.FailedAttempt = &a
+	}
+	if err := scanJSONColumns(wi, plans, handoffs, reviews); err != nil {
+		return nil, err
+	}
 
 	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
 		return nil, err
@@ -930,6 +1143,31 @@ func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.W
 
 // clearExpiredLease clears lease fields if the lease has expired (wall-clock).
 // This is a query-time concern — the materialized state in the DB is not modified.
+// jsonColumn encodes a collection for a JSON column, or NULL if it is empty.
+func jsonColumn[T any](items []T) any {
+	if len(items) == 0 {
+		return nil
+	}
+	return string(domain.MustMarshalPayload(items))
+}
+
+func scanJSONColumns(wi *domain.WorkItem, plans, handoffs, reviews sql.NullString) error {
+	wi.Plans, wi.Handoffs, wi.Reviews = []domain.Plan{}, []domain.Handoff{}, []domain.Review{}
+	for _, c := range []struct {
+		name string
+		col  sql.NullString
+		dst  any
+	}{{"plans", plans, &wi.Plans}, {"handoffs", handoffs, &wi.Handoffs}, {"reviews", reviews, &wi.Reviews}} {
+		if !c.col.Valid {
+			continue
+		}
+		if err := json.Unmarshal([]byte(c.col.String), c.dst); err != nil {
+			return fmt.Errorf("decoding %s of %s: %w", c.name, wi.ID, err)
+		}
+	}
+	return nil
+}
+
 func clearExpiredLease(wi *domain.WorkItem) {
 	if wi.LeaseExpiresAt != nil && wi.LeaseExpiresAt.Before(time.Now().UTC()) {
 		wi.LeaseHolder = nil

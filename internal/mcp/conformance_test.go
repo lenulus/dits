@@ -101,6 +101,58 @@ func TestReadyFilterConformance(t *testing.T) {
 		t.Fatalf("release running: %v", err)
 	}
 
+	// 6. finished — completed and released. Must not be handed out again.
+	// 7. rejected — the same, but its eval failed. Must come back.
+	finish := func(title string) (domain.WorkItemID, domain.AttemptID) {
+		t.Helper()
+		item, err := w.CreateWorkItem(ctx, "task", title, "", nil)
+		if err != nil {
+			t.Fatalf("create %s: %v", title, err)
+		}
+		id := item.WorkItem.ID
+		if _, err := w.Lease(ctx, id); err != nil {
+			t.Fatalf("lease %s: %v", title, err)
+		}
+		started, err := w.Start(ctx, id)
+		if err != nil {
+			t.Fatalf("start %s: %v", title, err)
+		}
+		if _, err := w.Complete(ctx, id, "done"); err != nil {
+			t.Fatalf("complete %s: %v", title, err)
+		}
+		if _, err := w.LeaseRelease(ctx, id, "done"); err != nil {
+			t.Fatalf("release %s: %v", title, err)
+		}
+		return id, started.AttemptID
+	}
+	finish("finished")
+	rejected, attempt := finish("rejected")
+	req, err := w.EvalRequest(ctx, rejected, "quality", "attempt", string(attempt), "")
+	if err != nil {
+		t.Fatalf("eval request: %v", err)
+	}
+	if _, err := w.EvalComplete(ctx, rejected, string(req.EvalID), "attempt", string(attempt), "", "fail", "no", nil); err != nil {
+		t.Fatalf("eval complete: %v", err)
+	}
+
+	// 8. failed — not retryable. Must not be handed out again.
+	failed, err := w.CreateWorkItem(ctx, "task", "failed", "", nil)
+	if err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if _, err := w.Lease(ctx, failed.WorkItem.ID); err != nil {
+		t.Fatalf("lease failed: %v", err)
+	}
+	if _, err := w.Start(ctx, failed.WorkItem.ID); err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	if _, err := w.Fail(ctx, failed.WorkItem.ID, "impossible", false); err != nil {
+		t.Fatalf("fail failed: %v", err)
+	}
+	if _, err := w.LeaseRelease(ctx, failed.WorkItem.ID, "failed"); err != nil {
+		t.Fatalf("release failed: %v", err)
+	}
+
 	// Compute the oracle: load reduced state for every item, run
 	// domain.IsReady directly, collect the IDs that come back ready.
 	meta, err := w.LoadMeta(ctx)
@@ -119,10 +171,10 @@ func TestReadyFilterConformance(t *testing.T) {
 			expected[string(wi.ID)] = true
 		}
 	}
-	// Sanity: only the plain item should be ready in this fixture.
-	if !expected[string(plain.WorkItem.ID)] || len(expected) != 1 {
-		t.Fatalf("oracle wrong: expected only %s ready, got %v",
-			plain.WorkItem.ID, expected)
+	// Sanity: only the plain and rejected items should be ready.
+	if !expected[string(plain.WorkItem.ID)] || !expected[string(rejected)] || len(expected) != 2 {
+		t.Fatalf("oracle wrong: expected only %s and %s ready, got %v",
+			plain.WorkItem.ID, rejected, expected)
 	}
 
 	// --- Path A: dits_work_list MCP tool ---

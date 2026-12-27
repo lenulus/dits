@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/store"
 	dsync "github.com/lenulus/pf/internal/sync"
 )
 
@@ -17,12 +18,15 @@ const defaultServerNodeID = domain.NodeID("server")
 
 // SyncResult summarizes the outcome of a Sync call.
 type SyncResult struct {
-	ServerURL       string `json:"server_url"`
-	Pushed          int    `json:"pushed_events"`
-	Pulled          int    `json:"pulled_events"`
-	NewSharedIDs    int    `json:"new_shared_ids"`
-	BlobsUploaded   int    `json:"blobs_uploaded"`
-	BlobsDownloaded int    `json:"blobs_downloaded"`
+	ServerURL    string `json:"server_url"`
+	Pushed       int    `json:"pushed_events"`
+	Pulled       int    `json:"pulled_events"`
+	NewSharedIDs int    `json:"new_shared_ids"`
+	// Renumbered lists local items whose provisional shared ID was replaced.
+	// The old ID may now refer to a different work item.
+	Renumbered      []store.SharedIDChange `json:"renumbered,omitempty"`
+	BlobsUploaded   int                    `json:"blobs_uploaded"`
+	BlobsDownloaded int                    `json:"blobs_downloaded"`
 }
 
 // Sync runs one push/pull cycle against the configured (or supplied) remote.
@@ -55,25 +59,36 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 		req.PublicKey = proj.Identity.PublicKey
 	}
 
-	client := dsync.NewClient(serverURL)
+	token, err := proj.RemoteToken(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	client := dsync.NewClient(serverURL).WithToken(token)
 	resp, err := client.Sync(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
 	}
-	if err := engine.ApplySync(ctx, resp, defaultServerNodeID); err != nil {
+	changes, err := engine.ApplySyncWithChanges(ctx, resp, defaultServerNodeID)
+	if err != nil {
 		return nil, fmt.Errorf("applying sync response: %w", err)
 	}
 
 	result := &SyncResult{
-		ServerURL:    serverURL,
-		Pushed:       len(req.Events),
-		Pulled:       len(resp.Events),
-		NewSharedIDs: len(resp.SharedIDs),
+		ServerURL: serverURL,
+		Pushed:    len(req.Events),
+		Pulled:    len(resp.Events),
+	}
+	for _, c := range changes {
+		if c.Old == "" {
+			result.NewSharedIDs++
+		} else {
+			result.Renumbered = append(result.Renumbered, c)
+		}
 	}
 
 	// Push blobs the server is missing.
 	if pushed := collectArtifactHashes(req.Events); len(pushed) > 0 {
-		missing, err := checkMissingBlobs(ctx, serverURL, pushed)
+		missing, err := checkMissingBlobs(ctx, client, pushed)
 		if err != nil {
 			return result, fmt.Errorf("checking blobs: %w", err)
 		}
@@ -82,7 +97,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 			if err != nil {
 				continue
 			}
-			if err := uploadBlob(ctx, serverURL, h, rc); err != nil {
+			if err := uploadBlob(ctx, client, h, rc); err != nil {
 				rc.Close()
 				return result, fmt.Errorf("uploading blob %s: %w", h, err)
 			}
@@ -98,7 +113,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 			if has {
 				continue
 			}
-			if err := downloadBlob(ctx, serverURL, h, proj.Blobs); err != nil {
+			if err := downloadBlob(ctx, client, h, proj.Blobs); err != nil {
 				w.Logger().WarnContext(ctx, "blob download failed (continuing)",
 					slog.String("hash", h),
 					slog.Any("err", err),
@@ -153,48 +168,35 @@ type blobCheckResp struct {
 	Missing []string `json:"missing"`
 }
 
-func checkMissingBlobs(_ context.Context, serverURL string, hashes []string) ([]string, error) {
-	body, _ := json.Marshal(blobCheckReq{Hashes: hashes})
-	resp, err := http.Post(serverURL+"/api/v1/blobs/check", "application/json", bytes.NewReader(body))
+func checkMissingBlobs(ctx context.Context, client *dsync.Client, hashes []string) ([]string, error) {
+	data, _ := json.Marshal(blobCheckReq{Hashes: hashes})
+	body, err := client.Do(ctx, http.MethodPost, "/api/v1/blobs/check", "application/json", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer body.Close()
 	var result blobCheckResp
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(body).Decode(&result); err != nil {
 		return nil, err
 	}
 	return result.Missing, nil
 }
 
-func uploadBlob(_ context.Context, serverURL, hash string, r io.Reader) error {
-	req, err := http.NewRequest(http.MethodPut, serverURL+"/api/v1/blobs/"+hash, r)
+func uploadBlob(ctx context.Context, client *dsync.Client, hash string, r io.Reader) error {
+	body, err := client.Do(ctx, http.MethodPut, "/api/v1/blobs/"+hash, "application/octet-stream", r)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
-	}
-	return nil
+	return body.Close()
 }
 
-func downloadBlob(_ context.Context, serverURL, hash string, store interface {
+func downloadBlob(ctx context.Context, client *dsync.Client, hash string, store interface {
 	Put(context.Context, string, io.Reader) error
 }) error {
-	resp, err := http.Get(serverURL + "/api/v1/blobs/" + hash)
+	body, err := client.Do(ctx, http.MethodGet, "/api/v1/blobs/"+hash, "", nil)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("server returned %d", resp.StatusCode)
-	}
-	return store.Put(context.Background(), hash, resp.Body)
+	defer body.Close()
+	return store.Put(ctx, hash, body)
 }

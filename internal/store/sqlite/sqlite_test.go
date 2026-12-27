@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -744,4 +745,48 @@ func TestWorkItem_CheckpointWithData(t *testing.T) {
 	require.Len(t, got.Checkpoints, 1)
 	assert.Equal(t, "deploy", got.Checkpoints[0].NextStep)
 	assert.JSONEq(t, `{"status":"building"}`, string(got.Checkpoints[0].Data))
+}
+
+// A database written before completed_attempt existed must not hand out work
+// that was already finished.
+func TestOpen_BackfillsCompletedAttempt(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sqlite.Open(path)
+	require.NoError(t, err)
+
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	events := []domain.Event{
+		{ID: "evt_1", WorkItemID: "wrk_1", Type: domain.EventWorkCreated, ActorID: "a", Timestamp: t0,
+			Payload: domain.MustMarshalPayload(domain.WorkCreatedPayload{Title: "T", Kind: "task"})},
+		{ID: "evt_2", WorkItemID: "wrk_1", Type: domain.EventWorkExecutionStarted, ActorID: "a", Timestamp: t0.Add(time.Minute),
+			ParentEventIDs: []domain.EventID{"evt_1"},
+			Payload:        domain.MustMarshalPayload(domain.ExecutionStartedPayload{AttemptID: "atp_1"})},
+		{ID: "evt_3", WorkItemID: "wrk_1", Type: domain.EventWorkExecutionCompleted, ActorID: "a", Timestamp: t0.Add(2 * time.Minute),
+			ParentEventIDs: []domain.EventID{"evt_2"},
+			Payload:        domain.MustMarshalPayload(domain.ExecutionCompletedPayload{AttemptID: "atp_1"})},
+	}
+	require.NoError(t, db.AppendEvents(ctx, events))
+	wi, err := domain.Reduce(domain.CausalOrder(events))
+	require.NoError(t, err)
+	require.NoError(t, db.UpsertWorkItem(ctx, wi))
+	_, err = db.AllocateSharedID(ctx, "wrk_1", "PROJ")
+	require.NoError(t, err)
+
+	// Put the database back into its old shape.
+	require.NoError(t, db.Close())
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = raw.Exec(`ALTER TABLE work_items DROP COLUMN completed_attempt; PRAGMA user_version = 0`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	db, err = sqlite.Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	got, err := db.GetWorkItem(ctx, "wrk_1")
+	require.NoError(t, err)
+	require.NotNil(t, got.CompletedAttempt)
+	assert.Equal(t, domain.AttemptID("atp_1"), *got.CompletedAttempt)
+	assert.Equal(t, domain.SharedID("PROJ-1"), got.SharedID)
 }

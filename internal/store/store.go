@@ -41,12 +41,26 @@ type EventStore interface {
 	ListEvents(ctx context.Context, filter EventFilter) ([]domain.Event, error)
 }
 
+// SharedIDChange records a work item whose shared ID was set or replaced.
+// Old is empty if the item had no shared ID before.
+type SharedIDChange struct {
+	WorkItemID domain.WorkItemID `json:"work_item_id"`
+	Title      string            `json:"title"`
+	Old        domain.SharedID   `json:"old_shared_id,omitempty"`
+	New        domain.SharedID   `json:"new_shared_id"`
+}
+
 type WorkItemStore interface {
 	UpsertWorkItem(ctx context.Context, workItem *domain.WorkItem) error
 	GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error)
 	GetWorkItemBySharedID(ctx context.Context, id domain.SharedID) (*domain.WorkItem, error)
 	ListWorkItems(ctx context.Context, filter WorkItemFilter) ([]domain.WorkItem, error)
 	AllocateSharedID(ctx context.Context, workItemID domain.WorkItemID, projectKey string) (domain.SharedID, error)
+	// GetSharedIDs returns the shared ID of every work item that has one.
+	GetSharedIDs(ctx context.Context) (map[domain.WorkItemID]domain.SharedID, error)
+	// ApplySharedIDs adopts server-assigned shared IDs, replacing provisional
+	// local ones, and returns every work item whose shared ID changed.
+	ApplySharedIDs(ctx context.Context, assigned map[domain.WorkItemID]domain.SharedID) ([]SharedIDChange, error)
 	GetArtifactsByHash(ctx context.Context, contentHash string) ([]domain.Artifact, error)
 }
 

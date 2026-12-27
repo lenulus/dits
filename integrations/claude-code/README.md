@@ -130,7 +130,9 @@ Code's permission UI can auto-allow them):
 
 Mutating tools (gated by the usual permission prompt):
 
-`dits_work_create`, `dits_work_lease`, `dits_work_lease_release`,
+`dits_work_create`, `dits_work_lease`, `dits_work_plan`, `dits_work_plan_accept`, `dits_work_plan_reject`,
+`dits_work_handoff_accept`, `dits_work_handoff_reject`, `dits_work_review`,
+`dits_work_review_complete`, `dits_work_lease_renew`, `dits_work_lease_release`,
 `dits_work_start`, `dits_work_checkpoint`, `dits_work_complete`,
 `dits_work_fail`, `dits_work_observe`, `dits_work_finding`,
 `dits_work_attach`, `dits_work_eval_request`, `dits_work_eval_complete`,

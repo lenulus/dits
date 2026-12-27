@@ -34,6 +34,34 @@ var workLeaseCmd = &cobra.Command{
 	},
 }
 
+var workLeaseRenewCmd = &cobra.Command{
+	Use:   "lease-renew <id>",
+	Short: "Extend your active lease on a work item",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		duration, _ := cmd.Flags().GetDuration("duration")
+		if cmd.Flags().Changed("duration") && duration < time.Second {
+			return fmt.Errorf("--duration must be at least 1s")
+		}
+		w, err := openWorkOps()
+		if err != nil {
+			return err
+		}
+		defer w.Shutdown()
+		ctx := context.Background()
+		wi, err := w.ResolveWorkItem(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		res, err := w.LeaseRenew(ctx, wi.ID, int(duration.Seconds()))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Lease on %s expires %s\n", workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339))
+		return nil
+	},
+}
+
 var workLeaseReleaseCmd = &cobra.Command{
 	Use:  "lease-release <id>",
 	Args: cobra.ExactArgs(1),
@@ -131,6 +159,9 @@ var workFailCmd = &cobra.Command{
 			return err
 		}
 		fmt.Printf("Failed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
+		if !retryable {
+			fmt.Printf("Not retryable: out of the ready queue until reopened (dits work reopen %s)\n", workItemDisplayID(wi))
+		}
 		return nil
 	},
 }
@@ -151,10 +182,14 @@ var workCheckpointCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Checkpoint(ctx, wi.ID, summary, progress); err != nil {
+		updated, err := w.Checkpoint(ctx, wi.ID, summary, progress)
+		if err != nil {
 			return err
 		}
 		fmt.Printf("Checkpoint [%.0f%%] %s on %s\n", progress*100, summary, workItemDisplayID(wi))
+		if updated.LeaseExpiresAt != nil {
+			fmt.Printf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
+		}
 		return nil
 	},
 }
@@ -453,6 +488,7 @@ var workDiscardCmd = &cobra.Command{
 
 func init() {
 	workCmd.AddCommand(workLeaseCmd)
+	workCmd.AddCommand(workLeaseRenewCmd)
 	workCmd.AddCommand(workLeaseReleaseCmd)
 	workCmd.AddCommand(workStartCmd)
 	workCmd.AddCommand(workCompleteCmd)
@@ -470,12 +506,13 @@ func init() {
 	workCmd.AddCommand(workRetainCmd)
 	workCmd.AddCommand(workDiscardCmd)
 
+	workLeaseRenewCmd.Flags().Duration("duration", 0, "Time from now until expiry, e.g. 30m (default: the kind's lease policy)")
 	workLeaseReleaseCmd.Flags().String("reason", "", "Release reason")
 
 	workCompleteCmd.Flags().String("summary", "", "Completion summary")
 
 	workFailCmd.Flags().String("error", "", "Error message (required)")
-	workFailCmd.Flags().Bool("retryable", false, "Whether the failure is retryable")
+	workFailCmd.Flags().Bool("retryable", false, "The work can be tried again; otherwise it leaves the ready queue until reopened")
 	workFailCmd.MarkFlagRequired("error")
 
 	workCheckpointCmd.Flags().StringP("summary", "s", "", "Checkpoint summary (required)")

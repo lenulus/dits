@@ -172,6 +172,12 @@ var workShowCmd = &cobra.Command{
 		if wi.CurrentAttempt != nil {
 			fmt.Printf("Attempt:   %s\n", *wi.CurrentAttempt)
 		}
+		if wi.CompletedAttempt != nil {
+			fmt.Printf("Completed: %s (not in the ready queue)\n", *wi.CompletedAttempt)
+		}
+		if wi.FailedAttempt != nil {
+			fmt.Printf("Failed:    %s, not retryable (not in the ready queue until reopened)\n", *wi.FailedAttempt)
+		}
 		if wi.RetainedOutcomeRef != nil {
 			fmt.Printf("Retained:  %s\n", *wi.RetainedOutcomeRef)
 		}
@@ -251,6 +257,7 @@ var workShowCmd = &cobra.Command{
 				fmt.Printf("  [%s] %s %s %s%s\n", oc.Decision, oc.SubjectKind, oc.SubjectRef, oc.Reason, evalInfo)
 			}
 		}
+		printDecisions(wi)
 		if len(wi.Comments) > 0 {
 			fmt.Printf("\n--- Comments (%d) ---\n", len(wi.Comments))
 			for _, c := range wi.Comments {
@@ -336,8 +343,8 @@ var workReopenCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if wi.Status != "closed" {
-			fmt.Println("Not closed.")
+		if wi.Status != "closed" && wi.CompletedAttempt == nil && wi.FailedAttempt == nil {
+			fmt.Println("Not closed, completed or failed.")
 			return nil
 		}
 		if _, err := w.Reopen(ctx, wi.ID); err != nil {

@@ -2,6 +2,12 @@
 
 Base URL: `http://<host>:<port>` (default port 8484)
 
+If the server has an access token, every endpoint except health requires it and otherwise returns `401`:
+
+```bash
+curl -H "Authorization: Bearer $DITS_TOKEN" http://localhost:8484/api/v2/work
+```
+
 ---
 
 ## Health
@@ -49,7 +55,7 @@ curl -X POST http://localhost:8484/api/v1/sync \
 | Field | Type | Description |
 |-------|------|-------------|
 | `events` | Event[] | Events the client is missing |
-| `shared_ids` | object | Map of work item ID -> shared ID |
+| `shared_ids` | object | Map of work item ID -> shared ID, for every work item on the server |
 | `heads` | string[] | Server's current DAG head event IDs |
 | `meta` | MetaConfig | Server's meta config (if newer than client's) |
 
@@ -147,7 +153,7 @@ curl http://localhost:8484/api/v2/work?q=deploy
 | `label` | Filter by label slug |
 | `claimed_by` | Filter by lease holder (actor ID) |
 | `blocked` | `true` or `false` |
-| `ready` | `true` — open-category status, no lease, not blocked |
+| `ready` | `true` — open-category status, no lease, not blocked, no running attempt, no completed attempt whose result stands, no non-retryable failure |
 | `q` | Free-text search on title and body |
 | `limit` | Max results |
 | `offset` | Pagination offset |

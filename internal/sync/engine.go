@@ -2,11 +2,11 @@ package sync
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 
 	"github.com/lenulus/pf/internal/crypto"
 	"github.com/lenulus/pf/internal/domain"
@@ -16,7 +16,7 @@ import (
 // SignatureMode controls how the engine handles event signatures during sync.
 const (
 	SignatureModeWarn   = "warn"   // log warnings, accept events (default)
-	SignatureModeReject = "reject" // reject events with invalid or missing signatures
+	SignatureModeReject = "reject" // reject events whose signature is missing or can't be verified
 	SignatureModeIgnore = "ignore" // skip signature verification entirely
 )
 
@@ -44,7 +44,10 @@ func (e *Engine) SetSignatureMode(mode string) {
 func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse, error) {
 	// 0. Register actor if public key provided.
 	if req.ActorID != "" && req.PublicKey != "" {
-		if err := e.db.RegisterActor(ctx, req.ActorID, req.PublicKey, req.NodeID); err != nil {
+		if err := e.RegisterActor(ctx, req.ActorID, req.PublicKey, req.NodeID); err != nil {
+			if e.signatureMode == SignatureModeReject {
+				return nil, fmt.Errorf("registering actor: %w", err)
+			}
 			e.logger.Warn("failed to register actor", "actor_id", req.ActorID, "error", err)
 		}
 	}
@@ -86,13 +89,14 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		}
 	}
 
-	// 2. Assign shared IDs to new work items and rematerialize.
-	sharedIDs := make(map[domain.WorkItemID]domain.SharedID)
+	// 2. Rematerialize, then assign shared IDs to new work items in creation
+	// order, so a client's first sync to an empty server keeps its numbering.
 	affectedWorkItems, err := e.db.GetAffectedWorkItemIDs(ctx, req.Events)
 	if err != nil {
 		return nil, err
 	}
 
+	var unnumbered []*domain.WorkItem
 	for _, wiID := range affectedWorkItems {
 		if err := e.rematerialize(ctx, wiID); err != nil {
 			return nil, fmt.Errorf("rematerializing %s: %w", wiID, err)
@@ -102,12 +106,22 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		if err != nil {
 			return nil, err
 		}
-		if wi != nil && wi.SharedID == "" && meta != nil {
-			sid, err := e.db.AllocateSharedID(ctx, wiID, meta.ProjectKey)
-			if err != nil {
+		if wi != nil && wi.SharedID == "" {
+			unnumbered = append(unnumbered, wi)
+		}
+	}
+	if meta != nil {
+		sort.Slice(unnumbered, func(i, j int) bool {
+			a, b := unnumbered[i], unnumbered[j]
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
+			return a.ID < b.ID
+		})
+		for _, wi := range unnumbered {
+			if _, err := e.db.AllocateSharedID(ctx, wi.ID, meta.ProjectKey); err != nil {
 				return nil, fmt.Errorf("allocating shared ID: %w", err)
 			}
-			sharedIDs[wiID] = sid
 		}
 	}
 
@@ -122,19 +136,12 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		return nil, fmt.Errorf("finding missing events: %w", err)
 	}
 
-	// 4. Include shared IDs for any work items in pulled events.
-	pulledWorkItemIDs, _ := e.db.GetAffectedWorkItemIDs(ctx, missingEvents)
-	for _, wiID := range pulledWorkItemIDs {
-		if _, ok := sharedIDs[wiID]; ok {
-			continue
-		}
-		wi, err := e.db.GetWorkItem(ctx, wiID)
-		if err != nil {
-			return nil, err
-		}
-		if wi != nil && wi.SharedID != "" {
-			sharedIDs[wiID] = wi.SharedID
-		}
+	// 4. Send every shared ID, not just new ones. A client whose IDs are wrong
+	// or missing (e.g. it lost an earlier response) can then repair itself.
+	// This is proportional to the heads already exchanged on each sync.
+	sharedIDs, err := e.db.GetSharedIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading shared IDs: %w", err)
 	}
 
 	// 5. Store the client's heads as remote heads.
@@ -159,36 +166,34 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 
 // ApplySync processes a sync response (client-side).
 func (e *Engine) ApplySync(ctx context.Context, resp *SyncResponse, serverNodeID domain.NodeID) error {
+	_, err := e.ApplySyncWithChanges(ctx, resp, serverNodeID)
+	return err
+}
+
+// ApplySyncWithChanges is ApplySync, also reporting which shared IDs changed.
+func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, serverNodeID domain.NodeID) ([]store.SharedIDChange, error) {
 	// 1. Ingest server events.
 	if len(resp.Events) > 0 {
 		if err := e.db.AppendEvents(ctx, resp.Events); err != nil {
-			return fmt.Errorf("ingesting server events: %w", err)
+			return nil, fmt.Errorf("ingesting server events: %w", err)
 		}
 	}
 
 	// 2. Rematerialize affected work items.
 	affectedWorkItems, err := e.db.GetAffectedWorkItemIDs(ctx, resp.Events)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, wiID := range affectedWorkItems {
 		if err := e.rematerialize(ctx, wiID); err != nil {
-			return fmt.Errorf("rematerializing %s: %w", wiID, err)
+			return nil, fmt.Errorf("rematerializing %s: %w", wiID, err)
 		}
 	}
 
-	// 3. Apply shared IDs from server.
-	for wiID, sharedID := range resp.SharedIDs {
-		wi, err := e.db.GetWorkItem(ctx, wiID)
-		if err != nil {
-			return err
-		}
-		if wi != nil && wi.SharedID == "" {
-			wi.SharedID = sharedID
-			if err := e.db.UpsertWorkItem(ctx, wi); err != nil {
-				return err
-			}
-		}
+	// 3. Adopt the server's shared IDs. Local ones are provisional until synced.
+	changes, err := e.db.ApplySharedIDs(ctx, resp.SharedIDs)
+	if err != nil {
+		return nil, fmt.Errorf("applying shared IDs: %w", err)
 	}
 
 	// 4. Update meta if server sent a newer version.
@@ -200,17 +205,17 @@ func (e *Engine) ApplySync(ctx context.Context, resp *SyncResponse, serverNodeID
 		}
 		if resp.Meta.Version > localVersion {
 			if err := e.db.SaveMeta(ctx, resp.Meta); err != nil {
-				return fmt.Errorf("saving meta: %w", err)
+				return nil, fmt.Errorf("saving meta: %w", err)
 			}
 		}
 	}
 
 	// 5. Store server heads.
 	if err := e.db.SetRemoteHeads(ctx, serverNodeID, resp.Heads); err != nil {
-		return err
+		return nil, err
 	}
 
-	return nil
+	return changes, nil
 }
 
 // BuildSyncRequest creates a sync request to send to the server.
@@ -330,49 +335,86 @@ func (e *Engine) rematerialize(ctx context.Context, workItemID domain.WorkItemID
 	return e.db.UpsertWorkItem(ctx, wi)
 }
 
-// verifyEventSignatures checks signatures based on engine's signature mode.
-// In reject mode, returns an error on invalid/missing signatures.
-// In warn mode, logs warnings but returns nil.
+// RegisterActor records the key an actor signs with. The first key registered
+// for an actor stays: accepting another would let anyone who knows an actor ID
+// sign as that actor. The exception is a registered key that the actor ID wasn't
+// derived from, which gives way to the one it was, so that nobody can lock an
+// actor out by registering first.
+func (e *Engine) RegisterActor(ctx context.Context, actorID domain.ActorID, publicKey string, nodeID domain.NodeID) error {
+	registered, err := e.db.GetActorPublicKey(ctx, actorID)
+	if err != nil {
+		return err
+	}
+	genuine := keyMatchesActor(publicKey, actorID)
+	switch {
+	case registered == publicKey:
+	case registered == "":
+		if !genuine && e.signatureMode == SignatureModeReject {
+			return fmt.Errorf("public key does not belong to actor %s", actorID)
+		}
+	case genuine && !keyMatchesActor(registered, actorID):
+		e.logger.Warn("replacing a registered key that did not belong to the actor", "actor_id", actorID)
+	default:
+		return fmt.Errorf("actor %s is already registered with a different public key", actorID)
+	}
+	return e.db.RegisterActor(ctx, actorID, publicKey, nodeID)
+}
+
+func keyMatchesActor(publicKey string, actorID domain.ActorID) bool {
+	key, err := crypto.ParsePublicKey(publicKey)
+	return err == nil && crypto.ActorIDForKey(key) == actorID
+}
+
+// verifyEventSignatures checks each event against its actor's registered key.
+// In reject mode, the first event that can't be verified fails the sync, whatever
+// the reason. In warn mode, problems are only logged.
 func (e *Engine) verifyEventSignatures(ctx context.Context, events []domain.Event) error {
-	reject := e.signatureMode == SignatureModeReject
-
-	for _, evt := range events {
-		if len(evt.Signature) == 0 {
-			if reject {
-				return fmt.Errorf("event %s has no signature (reject mode)", evt.ID)
-			}
-			e.logger.Debug("event has no signature", "event_id", evt.ID, "actor_id", evt.ActorID)
-			continue
-		}
-
-		pubKeyHex, err := e.db.GetActorPublicKey(ctx, evt.ActorID)
-		if err != nil || pubKeyHex == "" {
-			e.logger.Debug("no public key for actor, skipping verification", "actor_id", evt.ActorID)
-			continue
-		}
-
-		pubKeyBytes, err := hex.DecodeString(pubKeyHex)
-		if err != nil {
-			e.logger.Warn("invalid public key for actor", "actor_id", evt.ActorID, "error", err)
-			continue
-		}
-
-		valid, err := crypto.VerifyEvent(&evt, ed25519.PublicKey(pubKeyBytes))
-		if err != nil {
-			if reject {
-				return fmt.Errorf("signature verification failed for event %s: %w", evt.ID, err)
-			}
-			e.logger.Warn("signature verification error", "event_id", evt.ID, "error", err)
-			continue
-		}
-		if !valid {
-			if reject {
-				return fmt.Errorf("invalid signature on event %s from actor %s (reject mode)", evt.ID, evt.ActorID)
-			}
-			e.logger.Warn("INVALID SIGNATURE", "event_id", evt.ID, "actor_id", evt.ActorID)
-		} else {
+	for i := range events {
+		evt := &events[i]
+		err := e.verifyEventSignature(ctx, evt)
+		if err == nil {
 			e.logger.Debug("signature verified", "event_id", evt.ID)
+			continue
 		}
+		if e.signatureMode == SignatureModeReject {
+			return fmt.Errorf("rejected event %s from actor %s: %w", evt.ID, evt.ActorID, err)
+		}
+		// Unsigned events and unknown actors are normal in warn mode.
+		level := slog.LevelWarn
+		if errors.Is(err, errUnsigned) || errors.Is(err, errUnknownActor) {
+			level = slog.LevelDebug
+		}
+		e.logger.Log(ctx, level, "signature not verified", "event_id", evt.ID, "actor_id", evt.ActorID, "error", err)
+	}
+	return nil
+}
+
+var (
+	errUnsigned     = errors.New("no signature")
+	errUnknownActor = errors.New("no public key registered; the actor must sync with this server first")
+)
+
+func (e *Engine) verifyEventSignature(ctx context.Context, evt *domain.Event) error {
+	if len(evt.Signature) == 0 {
+		return errUnsigned
+	}
+	registered, err := e.db.GetActorPublicKey(ctx, evt.ActorID)
+	if err != nil {
+		return fmt.Errorf("looking up public key: %w", err)
+	}
+	if registered == "" {
+		return errUnknownActor
+	}
+	key, err := crypto.ParsePublicKey(registered)
+	if err != nil {
+		return err
+	}
+	valid, err := crypto.VerifyEvent(evt, key)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("invalid signature")
 	}
 	return nil
 }
