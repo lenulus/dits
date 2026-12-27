@@ -105,6 +105,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		}
 		wi.Status = p.To
 		wi.CompletedAttempt = nil // an explicit status now decides readiness
+		wi.FailedAttempt = nil
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkPrioritySet:
@@ -188,6 +189,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		}
 		wi.ClosedAt = nil
 		wi.CompletedAttempt = nil
+		wi.FailedAttempt = nil
 		staleReviews(wi)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
@@ -255,6 +257,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			a.CompletedAt = &t
 			a.Status = "completed"
 			wi.CompletedAttempt = &p.AttemptID
+			wi.FailedAttempt = nil
 			wi.retainedSinceCompletion = false
 			staleReviews(wi)
 		}
@@ -269,6 +272,10 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "failed"
+			wi.FailedAttempt = nil
+			if !p.Retryable {
+				wi.FailedAttempt = &p.AttemptID
+			}
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 

@@ -46,6 +46,7 @@ type WorkItem struct {
 	CurrentAttempt     *AttemptID
 	Blocked            bool
 	BlockedReason      string
+	FailedAttempt      *AttemptID // latest attempt to finish, if it failed and must not be retried until reopened
 	CompletedAttempt   *AttemptID // completed attempt whose result stands; nil if none or sent back for rework
 	RetainedOutcomeRef *string // subject ref of the currently retained output
 

@@ -461,7 +461,7 @@ A work item may have multiple attempts:
 
 Each attempt has a number (sequential per work item) and an ID. Checkpoints are recorded against the current attempt. An attempt ends with `execution_completed`, `execution_failed`, or `execution_abandoned`.
 
-Failed attempts with `retryable=true` signal that a new attempt is appropriate.
+Failed attempts with `retryable=true` signal that a new attempt is appropriate. After one with `retryable=false`, the item is not ready until it is reopened.
 
 ### 7.3 Blocked / Unblocked
 

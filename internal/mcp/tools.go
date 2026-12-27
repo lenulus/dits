@@ -442,7 +442,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithDescription("Fail the current attempt."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("error", mcp.Required()),
-		mcp.WithBoolean("retryable"),
+		mcp.WithBoolean("retryable", mcp.Description("True if another attempt could succeed. If false (the default), the item leaves the ready queue until it is reopened.")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -750,7 +750,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_reopen",
-		mcp.WithDescription("Reopen a closed work item."),
+		mcp.WithDescription("Reopen a closed work item, or return completed or permanently failed work to the ready queue."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)

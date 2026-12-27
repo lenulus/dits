@@ -33,6 +33,8 @@ work item to completion. Every step maps to a single MCP tool call.
 6. **Close out the attempt.**
    - On success: `dits_work_complete id=<ID> summary="..."`.
    - On failure: `dits_work_fail id=<ID> error="..." retryable=true`.
+     Use `retryable=false` only if another attempt can't succeed: the item
+     then leaves the ready queue until someone reopens it.
 7. **Eval (if applicable).** For work that needs grading, emit
    `dits_work_eval_request id=<ID> scope="..." subject_kind=attempt
    subject=<attempt_id>` and stop. A judge agent (see

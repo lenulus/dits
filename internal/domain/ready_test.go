@@ -81,8 +81,11 @@ func TestReadiness_AfterCompletion(t *testing.T) {
 	complete := func(id AttemptID) step {
 		return step{EventWorkExecutionCompleted, ExecutionCompletedPayload{AttemptID: id}}
 	}
-	fail := func(id AttemptID) step {
-		return step{EventWorkExecutionFailed, ExecutionFailedPayload{AttemptID: id}}
+	fail := func(id AttemptID, retryable bool) step {
+		return step{EventWorkExecutionFailed, ExecutionFailedPayload{AttemptID: id, Retryable: retryable}}
+	}
+	abandon := func(id AttemptID) step {
+		return step{EventWorkExecutionAbandoned, ExecutionAbandonedPayload{AttemptID: id}}
 	}
 	reopen := step{EventWorkReopened, struct{}{}}
 
@@ -111,7 +114,12 @@ func TestReadiness_AfterCompletion(t *testing.T) {
 		{"status set open", []step{{EventWorkStatusSet, StatusSetPayload{To: "open"}}}, true},
 		{"commented", []step{{EventWorkCommented, CommentPayload{Body: "x"}}}, false},
 		{"rework running", []step{eval("fail", "attempt", "atp_1"), start("atp_2")}, false},
-		{"rework failed", []step{eval("fail", "attempt", "atp_1"), start("atp_2"), fail("atp_2")}, true},
+		{"rework failed, retryable", []step{reopen, start("atp_2"), fail("atp_2", true)}, true},
+		{"rework failed for good", []step{reopen, start("atp_2"), fail("atp_2", false)}, false},
+		{"failed for good, reopened", []step{reopen, start("atp_2"), fail("atp_2", false), reopen}, true},
+		{"failed for good, status set", []step{reopen, start("atp_2"), fail("atp_2", false), {EventWorkStatusSet, StatusSetPayload{To: "open"}}}, true},
+		{"failed for good, then retryable", []step{reopen, start("atp_2"), fail("atp_2", false), start("atp_3"), fail("atp_3", true)}, true},
+		{"failed for good, retry abandoned", []step{reopen, start("atp_2"), fail("atp_2", false), start("atp_3"), abandon("atp_3")}, false},
 		{"rework completed", []step{eval("fail", "attempt", "atp_1"), start("atp_2"), complete("atp_2")}, false},
 		{"stale retain does not shield rework", []step{
 			retain("artifact", "v1"), reopen, start("atp_2"), complete("atp_2"), discard("artifact", "v2"),

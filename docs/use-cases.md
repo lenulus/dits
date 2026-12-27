@@ -390,7 +390,7 @@ curl http://localhost:8484/api/v2/work?claimed_by=actor_agent1
 curl http://localhost:8484/api/v2/work?blocked=true
 ```
 
-`ready=true` means: status in an open category, no active lease, not blocked, and no attempt running or already completed. Completing an attempt takes the item out of the queue without closing it. It returns if the result is judged `fail` or `partial`, is discarded, or the item is reopened. Close it once the result is accepted.
+`ready=true` means: status in an open category, no active lease, not blocked, and no attempt running or already completed. Completing an attempt takes the item out of the queue without closing it. It returns if the result is judged `fail` or `partial`, is discarded, or the item is reopened. An attempt that fails without `retryable` also takes the item out, until it is reopened. Close it once the result is accepted.
 
 ### Event Streaming per Work Item
 

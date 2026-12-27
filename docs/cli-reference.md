@@ -180,7 +180,7 @@ Completes the current execution attempt. Requires an active attempt. The item le
 dits work fail <id> --error <msg> [--retryable]
 ```
 
-Fails the current execution attempt. `--retryable` signals that a new attempt is appropriate.
+Fails the current execution attempt. `--retryable` signals that a new attempt is appropriate. Without it, the item leaves the ready queue until `dits work reopen`.
 
 ### dits work checkpoint
 

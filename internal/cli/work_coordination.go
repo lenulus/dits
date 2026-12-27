@@ -159,6 +159,9 @@ var workFailCmd = &cobra.Command{
 			return err
 		}
 		fmt.Printf("Failed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
+		if !retryable {
+			fmt.Printf("Not retryable: out of the ready queue until reopened (dits work reopen %s)\n", workItemDisplayID(wi))
+		}
 		return nil
 	},
 }
@@ -509,7 +512,7 @@ func init() {
 	workCompleteCmd.Flags().String("summary", "", "Completion summary")
 
 	workFailCmd.Flags().String("error", "", "Error message (required)")
-	workFailCmd.Flags().Bool("retryable", false, "Whether the failure is retryable")
+	workFailCmd.Flags().Bool("retryable", false, "The work can be tried again; otherwise it leaves the ready queue until reopened")
 	workFailCmd.MarkFlagRequired("error")
 
 	workCheckpointCmd.Flags().StringP("summary", "s", "", "Checkpoint summary (required)")

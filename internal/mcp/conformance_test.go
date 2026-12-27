@@ -135,6 +135,24 @@ func TestReadyFilterConformance(t *testing.T) {
 		t.Fatalf("eval complete: %v", err)
 	}
 
+	// 8. failed — not retryable. Must not be handed out again.
+	failed, err := w.CreateWorkItem(ctx, "task", "failed", "", nil)
+	if err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if _, err := w.Lease(ctx, failed.WorkItem.ID); err != nil {
+		t.Fatalf("lease failed: %v", err)
+	}
+	if _, err := w.Start(ctx, failed.WorkItem.ID); err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	if _, err := w.Fail(ctx, failed.WorkItem.ID, "impossible", false); err != nil {
+		t.Fatalf("fail failed: %v", err)
+	}
+	if _, err := w.LeaseRelease(ctx, failed.WorkItem.ID, "failed"); err != nil {
+		t.Fatalf("release failed: %v", err)
+	}
+
 	// Compute the oracle: load reduced state for every item, run
 	// domain.IsReady directly, collect the IDs that come back ready.
 	meta, err := w.LoadMeta(ctx)

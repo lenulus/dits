@@ -320,6 +320,7 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Checkpoints recorded against current attempt
 - Attempt ends with: `execution_completed`, `execution_failed`, or `execution_abandoned`
 - Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `request_changes`/`reject` review, a `work.reopened`, or a `work.status_set` clears it; a later `pass`, `approve` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.
+- If the last attempt to finish failed with `retryable` false, the item is not ready until a `work.reopened` or `work.status_set`, or until a later attempt completes or fails with `retryable` true.
 
 ### 6.3 Blocked / Unblocked
 
