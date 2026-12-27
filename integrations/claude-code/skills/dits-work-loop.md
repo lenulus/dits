@@ -32,8 +32,9 @@ work item to completion. Every step maps to a single MCP tool call.
    `dits_work_eval_request id=<ID> scope="..." subject_kind=attempt
    subject=<attempt_id>` and stop. A judge agent (see
    `dits-eval-judge`) will complete it.
-8. **Release the lease.** `dits_work_lease_release id=<ID>` so the
-   item is reusable.
+8. **Release the lease.** `dits_work_lease_release id=<ID>` so
+   others can act on the item. Completed work stays out of the ready
+   queue until it is judged `fail`/`partial`, discarded, or reopened.
 
 ## Failure / retry branch
 

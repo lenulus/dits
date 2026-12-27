@@ -162,7 +162,7 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 dits work complete <id> [--summary <text>]
 ```
 
-Completes the current execution attempt. Requires an active attempt.
+Completes the current execution attempt. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
 
 ### dits work fail
 

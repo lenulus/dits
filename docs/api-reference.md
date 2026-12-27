@@ -147,7 +147,7 @@ curl http://localhost:8484/api/v2/work?q=deploy
 | `label` | Filter by label slug |
 | `claimed_by` | Filter by lease holder (actor ID) |
 | `blocked` | `true` or `false` |
-| `ready` | `true` — open-category status, no lease, not blocked |
+| `ready` | `true` — open-category status, no lease, not blocked, no running attempt, no completed attempt whose result stands |
 | `q` | Free-text search on title and body |
 | `limit` | Max results |
 | `offset` | Pagination offset |

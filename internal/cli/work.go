@@ -172,6 +172,9 @@ var workShowCmd = &cobra.Command{
 		if wi.CurrentAttempt != nil {
 			fmt.Printf("Attempt:   %s\n", *wi.CurrentAttempt)
 		}
+		if wi.CompletedAttempt != nil {
+			fmt.Printf("Completed: %s (not in the ready queue)\n", *wi.CompletedAttempt)
+		}
 		if wi.RetainedOutcomeRef != nil {
 			fmt.Printf("Retained:  %s\n", *wi.RetainedOutcomeRef)
 		}
@@ -336,8 +339,8 @@ var workReopenCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if wi.Status != "closed" {
-			fmt.Println("Not closed.")
+		if wi.Status != "closed" && wi.CompletedAttempt == nil {
+			fmt.Println("Not closed or completed.")
 			return nil
 		}
 		if _, err := w.Reopen(ctx, wi.ID); err != nil {

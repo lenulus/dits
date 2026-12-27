@@ -202,7 +202,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithDescription("List work items with optional filters (status, kind, ready, include_closed)."),
 		mcp.WithString("status", mcp.Description("Filter by status")),
 		mcp.WithString("kind", mcp.Description("Filter by kind")),
-		mcp.WithBoolean("ready", mcp.Description("Only items that are ready (unleased, unblocked, open)")),
+		mcp.WithBoolean("ready", mcp.Description("Only items that are ready (unleased, unblocked, open, and not already completed)")),
 		mcp.WithString("claimed_by", mcp.Description("Filter by lease holder actor ID")),
 		mcp.WithBoolean("blocked", mcp.Description("Filter by blocked state")),
 		mcp.WithBoolean("include_closed", mcp.Description("Include closed items")),
@@ -406,7 +406,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_complete",
-		mcp.WithDescription("Complete the current attempt."),
+		mcp.WithDescription("Complete the current attempt. The item leaves the ready queue but is not closed; a fail/partial eval, discard or reopen returns it."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary"),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

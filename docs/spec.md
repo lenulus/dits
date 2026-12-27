@@ -313,6 +313,7 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Each attempt has a unique AttemptID and number
 - Checkpoints recorded against current attempt
 - Attempt ends with: `execution_completed`, `execution_failed`, or `execution_abandoned`
+- Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `work.reopened`, or a `work.status_set` clears it; a later `pass` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.
 
 ### 6.3 Blocked / Unblocked
 

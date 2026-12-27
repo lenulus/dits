@@ -46,6 +46,7 @@ type WorkItem struct {
 	CurrentAttempt     *AttemptID
 	Blocked            bool
 	BlockedReason      string
+	CompletedAttempt   *AttemptID // completed attempt whose result stands; nil if none or sent back for rework
 	RetainedOutcomeRef *string // subject ref of the currently retained output
 
 	// Timestamps
@@ -67,6 +68,10 @@ type WorkItem struct {
 
 	EventCount int
 	HeadEvents []EventID
+
+	// retainedSinceCompletion is reducer scratch state: an outcome was retained
+	// after the latest completion. See rejectCompletion.
+	retainedSinceCompletion bool
 }
 
 // Comment on a work item.

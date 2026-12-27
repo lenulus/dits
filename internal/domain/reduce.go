@@ -98,6 +98,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			return err
 		}
 		wi.Status = p.To
+		wi.CompletedAttempt = nil // an explicit status now decides readiness
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkPrioritySet:
@@ -171,6 +172,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 	case EventWorkReopened:
 		wi.Status = "open"
 		wi.ClosedAt = nil
+		wi.CompletedAttempt = nil
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Execution / Ownership ---
@@ -232,6 +234,8 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "completed"
+			wi.CompletedAttempt = &p.AttemptID
+			wi.retainedSinceCompletion = false
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
@@ -475,6 +479,12 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			ProducedBy:  p.ProducedBy,
 			Timestamp:   e.Timestamp,
 		})
+		switch p.Verdict {
+		case "pass":
+			acceptCompletion(wi, p.SubjectKind, p.SubjectRef)
+		case "fail", "partial":
+			rejectCompletion(wi, p.SubjectKind, p.SubjectRef)
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Outcome ---
@@ -490,6 +500,8 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			ActorID: e.ActorID, Timestamp: e.Timestamp,
 		})
 		wi.RetainedOutcomeRef = &p.SubjectRef
+		wi.retainedSinceCompletion = true
+		acceptCompletion(wi, p.SubjectKind, p.SubjectRef)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkOutcomeDiscarded:
@@ -505,7 +517,9 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		// If the discarded ref is the currently retained one, clear it.
 		if wi.RetainedOutcomeRef != nil && *wi.RetainedOutcomeRef == p.SubjectRef {
 			wi.RetainedOutcomeRef = nil
+			wi.retainedSinceCompletion = false
 		}
+		rejectCompletion(wi, p.SubjectKind, p.SubjectRef)
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	// --- Relation / Artifact ---
@@ -563,6 +577,48 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 }
 
 // --- Operational Lineage ---
+
+// rejectCompletion sends completed work back for rework after a negative
+// verdict or a discard. A judgment on some other attempt has no effect. One on
+// an artifact (or an unspecified subject) is ignored once another output has
+// been retained: that is how a candidate is selected, not a rejection.
+func rejectCompletion(wi *WorkItem, subjectKind, subjectRef string) {
+	if wi.CompletedAttempt == nil {
+		return
+	}
+	switch {
+	case subjectKind == "attempt" && subjectRef != "":
+		if subjectRef != string(*wi.CompletedAttempt) {
+			return
+		}
+	case subjectKind == "attempt" || subjectKind == "artifact" || subjectKind == "work_item" || subjectKind == "":
+		if wi.retainedSinceCompletion {
+			return
+		}
+	default: // e.g. finding, plan
+		return
+	}
+	wi.CompletedAttempt = nil
+}
+
+// acceptCompletion reverses an earlier rejectCompletion when a later judgment
+// is positive. It has no effect if no matching attempt completed.
+func acceptCompletion(wi *WorkItem, subjectKind, subjectRef string) {
+	if wi.CompletedAttempt != nil || len(wi.Attempts) == 0 {
+		return
+	}
+	var a *ExecutionAttempt
+	switch {
+	case subjectKind == "attempt" && subjectRef != "":
+		a = findAttempt(wi.Attempts, AttemptID(subjectRef))
+	case subjectKind == "attempt" || subjectKind == "artifact" || subjectKind == "work_item" || subjectKind == "":
+		a = &wi.Attempts[len(wi.Attempts)-1]
+	}
+	if a != nil && a.Status == "completed" {
+		id := a.AttemptID
+		wi.CompletedAttempt = &id
+	}
+}
 
 // resolveOperationalLineage computes which execution attempts belong to the
 // winning lease lineage and marks them as authoritative. Attempts started by

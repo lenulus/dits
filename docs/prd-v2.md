@@ -750,6 +750,7 @@ Returns work items where:
 - Status is in an `open` category
 - No active lease (unclaimed or lease expired)
 - Not blocked (no unresolved `work.blocked` event)
+- No running attempt, and no completed attempt whose result still stands (a `fail`/`partial` eval, a discard, a reopen, or an explicit status change sends the item back)
 
 This is the "what should I do next?" query for agents.
 

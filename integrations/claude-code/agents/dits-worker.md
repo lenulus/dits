@@ -22,8 +22,9 @@ Follow the `dits-work-loop` skill exactly:
    retryable failure, `dits_work_fail retryable=true` and consider
    another attempt under the same lease. On non-retryable failure,
    `dits_work_fail retryable=false` and release the lease.
-7. If the work needs grading before it can be retained, emit a
-   `dits_work_eval_request` and stop — do not call complete yourself.
+7. If the work needs grading before it can be retained, complete the
+   attempt, then emit a `dits_work_eval_request` for it and stop. An
+   attempt left running can't be retried.
 8. Always release the lease before exiting the session.
 
 Hard rules:

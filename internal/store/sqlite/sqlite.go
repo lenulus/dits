@@ -68,8 +68,44 @@ func (s *Store) migrate() error {
 	s.addColumnIfNotExists("work_items", "retained_outcome_ref", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_id", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_generation", "INTEGER DEFAULT 0")
+	s.addColumnIfNotExists("work_items", "completed_attempt", "TEXT")
 
-	return nil
+	return s.backfill()
+}
+
+// derivedStateVersion is bumped when the reducer starts producing state that
+// existing rows lack. Opening an older database re-reduces every work item.
+const derivedStateVersion = 1 // 1: completed_attempt
+
+func (s *Store) backfill() error {
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= derivedStateVersion {
+		return nil
+	}
+
+	ctx := context.Background()
+	items, err := s.ListWorkItems(ctx, store.WorkItemFilter{})
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		events, err := s.GetEventsForWorkItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		wi, err := domain.Reduce(domain.CausalOrder(events))
+		if err != nil {
+			continue // keep the existing row rather than refuse to open
+		}
+		if err := s.UpsertWorkItem(ctx, wi); err != nil { // keeps the shared ID
+			return err
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, derivedStateVersion))
+	return err
 }
 
 func (s *Store) addColumnIfNotExists(table, column, colType string) {
@@ -306,9 +342,9 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO work_items (id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
-		  current_attempt, blocked, blocked_reason, retained_outcome_ref,
+		  current_attempt, blocked, blocked_reason, retained_outcome_ref, completed_attempt,
 		  created_by, created_at, updated_at, closed_at, event_count)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   -- Never overwrite: a caller holding a stale copy must not undo a
 		   -- renumbering. ApplySharedIDs is the only way to change a shared ID.
@@ -326,12 +362,13 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 		   blocked = excluded.blocked,
 		   blocked_reason = excluded.blocked_reason,
 		   retained_outcome_ref = excluded.retained_outcome_ref,
+		   completed_attempt = excluded.completed_attempt,
 		   updated_at = excluded.updated_at,
 		   closed_at = excluded.closed_at,
 		   event_count = excluded.event_count`,
 		wi.ID, sharedID, wi.Kind, wi.Title, wi.Body, wi.Status, wi.Priority,
 		leaseHolder, leaseExpiresAt, wi.LeaseID, wi.LeaseGeneration,
-		currentAttempt, boolToInt(wi.Blocked), wi.BlockedReason, wi.RetainedOutcomeRef,
+		currentAttempt, boolToInt(wi.Blocked), wi.BlockedReason, wi.RetainedOutcomeRef, wi.CompletedAttempt,
 		wi.CreatedBy, wi.CreatedAt.UTC().Format(time.RFC3339Nano),
 		wi.UpdatedAt.UTC().Format(time.RFC3339Nano), closedAt, wi.EventCount,
 	)
@@ -534,7 +571,7 @@ func (s *Store) GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, created_by, created_at, updated_at, closed_at, event_count
+		  retained_outcome_ref, completed_attempt, created_by, created_at, updated_at, closed_at, event_count
 		 FROM work_items WHERE id = ?`, id)
 	return s.scanWorkItem(ctx, row)
 }
@@ -544,7 +581,7 @@ func (s *Store) GetWorkItemBySharedID(ctx context.Context, id domain.SharedID) (
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, created_by, created_at, updated_at, closed_at, event_count
+		  retained_outcome_ref, completed_attempt, created_by, created_at, updated_at, closed_at, event_count
 		 FROM work_items WHERE shared_id = ?`, id)
 	return s.scanWorkItem(ctx, row)
 }
@@ -553,7 +590,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 	query := `SELECT w.id, w.shared_id, w.kind, w.title, w.body, w.status, w.priority,
 	  w.lease_holder, w.lease_expires_at, w.lease_id, w.lease_generation,
 	  w.current_attempt, w.blocked, w.blocked_reason,
-	  w.retained_outcome_ref, w.created_by, w.created_at, w.updated_at, w.closed_at, w.event_count
+	  w.retained_outcome_ref, w.completed_attempt, w.created_by, w.created_at, w.updated_at, w.closed_at, w.event_count
 	  FROM work_items w`
 	var conditions []string
 	var args []any
@@ -910,14 +947,14 @@ func scanEventRows(rows *sql.Rows) (*domain.Event, error) {
 
 func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkItem, error) {
 	wi := &domain.WorkItem{}
-	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef sql.NullString
+	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt sql.NullString
 	var createdAt, updatedAt string
 	var blocked int
 
 	err := row.Scan(&wi.ID, &sharedID, &wi.Kind, &wi.Title, &wi.Body, &wi.Status, &wi.Priority,
 		&leaseHolder, &leaseExpiresAt, &leaseIDStr, &wi.LeaseGeneration,
 		&currentAttempt, &blocked, &wi.BlockedReason,
-		&retainedOutcomeRef, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
+		&retainedOutcomeRef, &completedAttempt, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -955,6 +992,10 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 		s := retainedOutcomeRef.String
 		wi.RetainedOutcomeRef = &s
 	}
+	if completedAttempt.Valid {
+		a := domain.AttemptID(completedAttempt.String)
+		wi.CompletedAttempt = &a
+	}
 
 	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
 		return nil, err
@@ -965,14 +1006,14 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 
 func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.WorkItem, error) {
 	wi := &domain.WorkItem{}
-	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef sql.NullString
+	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt sql.NullString
 	var createdAt, updatedAt string
 	var blocked int
 
 	err := rows.Scan(&wi.ID, &sharedID, &wi.Kind, &wi.Title, &wi.Body, &wi.Status, &wi.Priority,
 		&leaseHolder, &leaseExpiresAt, &leaseIDStr, &wi.LeaseGeneration,
 		&currentAttempt, &blocked, &wi.BlockedReason,
-		&retainedOutcomeRef, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
+		&retainedOutcomeRef, &completedAttempt, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
 	if err != nil {
 		return nil, err
 	}
@@ -1006,6 +1047,10 @@ func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.W
 	if retainedOutcomeRef.Valid {
 		s := retainedOutcomeRef.String
 		wi.RetainedOutcomeRef = &s
+	}
+	if completedAttempt.Valid {
+		a := domain.AttemptID(completedAttempt.String)
+		wi.CompletedAttempt = &a
 	}
 
 	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
