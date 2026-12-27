@@ -33,6 +33,9 @@ var syncCmd = &cobra.Command{
 		if res.NewSharedIDs > 0 {
 			fmt.Printf("  %d new shared IDs assigned\n", res.NewSharedIDs)
 		}
+		for _, c := range res.Renumbered {
+			fmt.Printf("  Renumbered %s -> %s: %s\n", c.Old, c.New, c.Title)
+		}
 		if res.BlobsUploaded > 0 {
 			fmt.Printf("  Uploaded %d blobs\n", res.BlobsUploaded)
 		}

@@ -2,12 +2,14 @@ package sync_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/store"
 	"github.com/lenulus/pf/internal/store/sqlite"
 	dsync "github.com/lenulus/pf/internal/sync"
 	"github.com/stretchr/testify/assert"
@@ -418,7 +420,7 @@ func TestSync_ActorRegistration(t *testing.T) {
 		Events:      nil,
 		MetaVersion: 1,
 		ActorID:     "actor_test",
-		PublicKey:    "deadbeef1234",
+		PublicKey:   "deadbeef1234",
 	}
 
 	_, err := serverEngine.HandleSync(ctx, req)
@@ -432,4 +434,130 @@ func TestSync_ActorRegistration(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	os.Exit(m.Run())
+}
+
+// syncClient is a client DB plus helpers that mimic the CLI's create and sync.
+type syncClient struct {
+	t    *testing.T
+	db   *sqlite.Store
+	node domain.NodeID
+}
+
+func (c syncClient) create(id domain.WorkItemID, at time.Time) domain.SharedID {
+	c.t.Helper()
+	ctx := context.Background()
+	require.NoError(c.t, c.db.AppendEvents(ctx, []domain.Event{createWorkItemEvent(id, string(id), "actor_x", at)}))
+	materialize(c.t, c.db, id)
+	sid, err := c.db.AllocateSharedID(ctx, id, "TEST")
+	require.NoError(c.t, err)
+	return sid
+}
+
+func (c syncClient) request(server *sqlite.Store) *dsync.SyncResponse {
+	c.t.Helper()
+	ctx := context.Background()
+	req, err := dsync.NewEngine(c.db).BuildSyncRequest(ctx, c.node, "TEST", "server")
+	require.NoError(c.t, err)
+	resp, err := dsync.NewEngine(server).HandleSync(ctx, *req)
+	require.NoError(c.t, err)
+	return resp
+}
+
+func (c syncClient) sync(server *sqlite.Store) []store.SharedIDChange {
+	c.t.Helper()
+	changes, err := dsync.NewEngine(c.db).ApplySyncWithChanges(context.Background(), c.request(server), "server")
+	require.NoError(c.t, err)
+	return changes
+}
+
+func sharedIDs(t *testing.T, db *sqlite.Store) map[domain.WorkItemID]domain.SharedID {
+	t.Helper()
+	ids, err := db.GetSharedIDs(context.Background())
+	require.NoError(t, err)
+	return ids
+}
+
+func TestSync_OfflineSharedIDCollision(t *testing.T) {
+	server := setupDB(t, "server")
+	a := syncClient{t, setupDB(t, "a"), "a"}
+	b := syncClient{t, setupDB(t, "b"), "b"}
+	t0 := time.Date(2026, 3, 29, 10, 0, 0, 0, time.UTC)
+
+	a.create("wrk_a1", t0)
+	a.create("wrk_a2", t0.Add(time.Minute))
+	b.create("wrk_b1", t0)
+	b.create("wrk_b2", t0.Add(time.Minute))
+
+	assert.Empty(t, a.sync(server), "first client keeps its numbers")
+	changes := b.sync(server)
+	assert.Contains(t, changes, store.SharedIDChange{WorkItemID: "wrk_b1", Title: "wrk_b1", Old: "TEST-1", New: "TEST-3"})
+	assert.Contains(t, changes, store.SharedIDChange{WorkItemID: "wrk_b2", Title: "wrk_b2", Old: "TEST-2", New: "TEST-4"})
+	a.sync(server)
+
+	want := map[domain.WorkItemID]domain.SharedID{
+		"wrk_a1": "TEST-1", "wrk_a2": "TEST-2", "wrk_b1": "TEST-3", "wrk_b2": "TEST-4",
+	}
+	assert.Equal(t, want, sharedIDs(t, server))
+	assert.Equal(t, want, sharedIDs(t, a.db))
+	assert.Equal(t, want, sharedIDs(t, b.db))
+
+	// New items are numbered after pulled ones, and re-syncing changes nothing.
+	assert.Equal(t, domain.SharedID("TEST-5"), a.create("wrk_a3", t0.Add(time.Hour)))
+	assert.Empty(t, a.sync(server))
+	assert.Empty(t, a.sync(server))
+}
+
+// The server numbers items in creation order regardless of the order events
+// arrive in, so connecting an existing project to a new server is harmless.
+func TestSync_FirstSyncKeepsNumbering(t *testing.T) {
+	server := setupDB(t, "server")
+	a := syncClient{t, setupDB(t, "a"), "a"}
+	t0 := time.Date(2026, 3, 29, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 15; i++ {
+		// IDs sort opposite to creation order.
+		a.create(domain.WorkItemID(fmt.Sprintf("wrk_%02d", 50-i)), t0.Add(time.Duration(i)*time.Minute))
+	}
+	before := sharedIDs(t, a.db)
+	assert.Empty(t, a.sync(server))
+	assert.Equal(t, before, sharedIDs(t, server))
+}
+
+// A client left half-synced by the old collision failure has the events but
+// not the shared IDs. The next sync must repair it.
+func TestSync_RecoversFromInterruptedApply(t *testing.T) {
+	ctx := context.Background()
+	server := setupDB(t, "server")
+	a := syncClient{t, setupDB(t, "a"), "a"}
+	b := syncClient{t, setupDB(t, "b"), "b"}
+	t0 := time.Date(2026, 3, 29, 10, 0, 0, 0, time.UTC)
+	a.create("wrk_a1", t0)
+	b.create("wrk_b1", t0)
+	a.sync(server)
+
+	resp := b.request(server)
+	require.NoError(t, b.db.AppendEvents(ctx, resp.Events))
+	materialize(t, b.db, "wrk_a1") // interrupted here
+
+	b.sync(server)
+	assert.Equal(t, sharedIDs(t, server), sharedIDs(t, b.db))
+}
+
+// An item created while a sync is in flight is unknown to the server. If its
+// provisional ID was just given to another item, it moves to a free number.
+func TestSync_ItemCreatedDuringSync(t *testing.T) {
+	ctx := context.Background()
+	server := setupDB(t, "server")
+	a := syncClient{t, setupDB(t, "a"), "a"}
+	b := syncClient{t, setupDB(t, "b"), "b"}
+	t0 := time.Date(2026, 3, 29, 10, 0, 0, 0, time.UTC)
+	a.create("wrk_a1", t0)
+	a.sync(server)
+
+	resp := b.request(server)
+	assert.Equal(t, domain.SharedID("TEST-1"), b.create("wrk_b1", t0))
+	require.NoError(t, dsync.NewEngine(b.db).ApplySync(ctx, resp, "server"))
+	assert.Equal(t, map[domain.WorkItemID]domain.SharedID{"wrk_a1": "TEST-1", "wrk_b1": "TEST-2"}, sharedIDs(t, b.db))
+
+	b.sync(server)
+	assert.Equal(t, sharedIDs(t, server), sharedIDs(t, b.db))
 }

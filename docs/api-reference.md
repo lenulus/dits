@@ -49,7 +49,7 @@ curl -X POST http://localhost:8484/api/v1/sync \
 | Field | Type | Description |
 |-------|------|-------------|
 | `events` | Event[] | Events the client is missing |
-| `shared_ids` | object | Map of work item ID -> shared ID |
+| `shared_ids` | object | Map of work item ID -> shared ID, for every work item on the server |
 | `heads` | string[] | Server's current DAG head event IDs |
 | `meta` | MetaConfig | Server's meta config (if newer than client's) |
 

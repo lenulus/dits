@@ -38,7 +38,7 @@ Properties: immutable, never reused, primary reference key.
 
 Server-assigned, human-friendly. Format: `<PROJECT_KEY>-<N>` (e.g., `PROJ-42`).
 
-Properties: monotonic, stable, may contain gaps, never reused. Shared IDs are server-assigned metadata propagated via the `SharedIDs` map in sync responses — they are not events in the work item DAG.
+Properties: monotonic, stable, may contain gaps, never reused. A client also numbers new items locally so they are usable offline, but that number is **provisional** until the item is synced: the server's assignment replaces it, and the provisional number may then belong to a different item. Use the Work Item ID for durable references to unsynced items. Shared IDs are server-assigned metadata propagated via the `SharedIDs` map in sync responses — they are not events in the work item DAG.
 
 ### 2.3 Event ID
 
@@ -422,16 +422,16 @@ POST /api/v1/sync
 3. Ingest client events (`INSERT OR IGNORE`)
 4. Accept client meta if version > server version
 5. Rematerialize affected work items
-6. Allocate shared IDs to new work items
+6. Allocate shared IDs to new work items, in creation order
 7. Compute events client is missing (BFS from server heads, stop at client heads)
-8. Include shared IDs for pulled work items
+8. Include shared IDs for all work items
 9. Store client heads as remote state
 10. Return response with meta if server version > client version
 
 **Client (ApplySync):**
 1. Ingest server events
 2. Rematerialize affected work items
-3. Apply shared IDs
+3. Adopt server shared IDs, replacing provisional local ones; renumber any unsynced item whose ID the server gave to another
 4. Update meta if server version > local version
 5. Store server heads
 

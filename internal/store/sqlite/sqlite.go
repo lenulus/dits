@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -309,7 +310,9 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 		  created_by, created_at, updated_at, closed_at, event_count)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
-		   shared_id = excluded.shared_id,
+		   -- Never overwrite: a caller holding a stale copy must not undo a
+		   -- renumbering. ApplySharedIDs is the only way to change a shared ID.
+		   shared_id = COALESCE(work_items.shared_id, excluded.shared_id),
 		   kind = excluded.kind,
 		   title = excluded.title,
 		   body = excluded.body,
@@ -648,13 +651,26 @@ func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItem
 		return "", err
 	}
 
+	// Skip numbers already taken, e.g. by items pulled from the server.
+	var sharedID domain.SharedID
+	for {
+		sharedID = domain.SharedID(fmt.Sprintf("%s-%d", projectKey, nextID))
+		var taken bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM work_items WHERE shared_id = ?)`, sharedID).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			break
+		}
+		nextID++
+	}
+
 	_, err = tx.ExecContext(ctx,
-		`UPDATE shared_id_counter SET next_id = next_id + 1 WHERE project_key = ?`, projectKey)
+		`UPDATE shared_id_counter SET next_id = ? WHERE project_key = ?`, nextID+1, projectKey)
 	if err != nil {
 		return "", err
 	}
-
-	sharedID := domain.SharedID(fmt.Sprintf("%s-%d", projectKey, nextID))
 
 	_, err = tx.ExecContext(ctx, `UPDATE work_items SET shared_id = ? WHERE id = ?`, sharedID, workItemID)
 	if err != nil {
@@ -665,6 +681,128 @@ func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItem
 		return "", err
 	}
 	return sharedID, nil
+}
+
+func (s *Store) GetSharedIDs(ctx context.Context) (map[domain.WorkItemID]domain.SharedID, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, shared_id FROM work_items WHERE shared_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := make(map[domain.WorkItemID]domain.SharedID)
+	for rows.Next() {
+		var id domain.WorkItemID
+		var sharedID domain.SharedID
+		if err := rows.Scan(&id, &sharedID); err != nil {
+			return nil, err
+		}
+		ids[id] = sharedID
+	}
+	return ids, rows.Err()
+}
+
+// ApplySharedIDs makes the given server assignments authoritative. A local
+// item the server doesn't know yet keeps its provisional ID unless the server
+// gave that ID to another item, in which case it moves to a free number.
+func (s *Store) ApplySharedIDs(ctx context.Context, assigned map[domain.WorkItemID]domain.SharedID) ([]store.SharedIDChange, error) {
+	if len(assigned) == 0 {
+		return nil, nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	// Highest number in use per project key, across server and local IDs.
+	maxNum := make(map[string]int)
+	note := func(id domain.SharedID) {
+		if key, n, ok := splitSharedID(id); ok && n > maxNum[key] {
+			maxNum[key] = n
+		}
+	}
+	serverOwned := make(map[domain.SharedID]bool, len(assigned))
+	for _, id := range assigned {
+		serverOwned[id] = true
+		note(id)
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, title, COALESCE(shared_id, '') FROM work_items ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var changes []store.SharedIDChange
+	var displaced []int // indexes into changes that still need a new number
+	for rows.Next() {
+		var c store.SharedIDChange
+		if err := rows.Scan(&c.WorkItemID, &c.Title, &c.Old); err != nil {
+			return nil, err
+		}
+		note(c.Old)
+		if id, ok := assigned[c.WorkItemID]; ok {
+			if id != c.Old {
+				c.New = id
+				changes = append(changes, c)
+			}
+		} else if serverOwned[c.Old] {
+			displaced = append(displaced, len(changes))
+			changes = append(changes, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	for _, i := range displaced {
+		key, _, ok := splitSharedID(changes[i].Old)
+		if !ok {
+			return nil, fmt.Errorf("malformed shared ID %q", changes[i].Old)
+		}
+		maxNum[key]++
+		changes[i].New = domain.SharedID(fmt.Sprintf("%s-%d", key, maxNum[key]))
+	}
+
+	// Clear first so that swaps don't trip the UNIQUE constraint.
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE work_items SET shared_id = NULL WHERE id = ?`, c.WorkItemID); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE work_items SET shared_id = ? WHERE id = ?`, c.New, c.WorkItemID); err != nil {
+			return nil, fmt.Errorf("assigning shared ID %s to %s: %w", c.New, c.WorkItemID, err)
+		}
+	}
+
+	// Number future local items after everything seen so far.
+	for key, n := range maxNum {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO shared_id_counter (project_key, next_id) VALUES (?, ?)
+			 ON CONFLICT(project_key) DO UPDATE SET next_id = MAX(next_id, excluded.next_id)`, key, n+1); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return changes, nil
+}
+
+// splitSharedID splits "PROJ-42" into ("PROJ", 42).
+func splitSharedID(id domain.SharedID) (key string, n int, ok bool) {
+	i := strings.LastIndex(string(id), "-")
+	if i < 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(string(id[i+1:]))
+	return string(id[:i]), n, err == nil
 }
 
 // --- MetaStore ---

@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/store"
 	dsync "github.com/lenulus/pf/internal/sync"
 )
 
@@ -17,12 +18,15 @@ const defaultServerNodeID = domain.NodeID("server")
 
 // SyncResult summarizes the outcome of a Sync call.
 type SyncResult struct {
-	ServerURL       string `json:"server_url"`
-	Pushed          int    `json:"pushed_events"`
-	Pulled          int    `json:"pulled_events"`
-	NewSharedIDs    int    `json:"new_shared_ids"`
-	BlobsUploaded   int    `json:"blobs_uploaded"`
-	BlobsDownloaded int    `json:"blobs_downloaded"`
+	ServerURL    string `json:"server_url"`
+	Pushed       int    `json:"pushed_events"`
+	Pulled       int    `json:"pulled_events"`
+	NewSharedIDs int    `json:"new_shared_ids"`
+	// Renumbered lists local items whose provisional shared ID was replaced.
+	// The old ID may now refer to a different work item.
+	Renumbered      []store.SharedIDChange `json:"renumbered,omitempty"`
+	BlobsUploaded   int                    `json:"blobs_uploaded"`
+	BlobsDownloaded int                    `json:"blobs_downloaded"`
 }
 
 // Sync runs one push/pull cycle against the configured (or supplied) remote.
@@ -60,15 +64,22 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
 	}
-	if err := engine.ApplySync(ctx, resp, defaultServerNodeID); err != nil {
+	changes, err := engine.ApplySyncWithChanges(ctx, resp, defaultServerNodeID)
+	if err != nil {
 		return nil, fmt.Errorf("applying sync response: %w", err)
 	}
 
 	result := &SyncResult{
-		ServerURL:    serverURL,
-		Pushed:       len(req.Events),
-		Pulled:       len(resp.Events),
-		NewSharedIDs: len(resp.SharedIDs),
+		ServerURL: serverURL,
+		Pushed:    len(req.Events),
+		Pulled:    len(resp.Events),
+	}
+	for _, c := range changes {
+		if c.Old == "" {
+			result.NewSharedIDs++
+		} else {
+			result.Renumbered = append(result.Renumbered, c)
+		}
 	}
 
 	// Push blobs the server is missing.
