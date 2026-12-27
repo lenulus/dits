@@ -606,7 +606,7 @@ function seedData() {
     xhr.send(null);
     if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
       const live = JSON.parse(xhr.responseText);
-      if (live && typeof live === 'object') {
+      if (live && typeof live === 'object' && live.LOADED !== false) {
         window.DATA = live;
         return;
       }
@@ -616,4 +616,5 @@ function seedData() {
     console.warn('pilot: /api/data load failed, using seed fallback', e);
   }
   window.DATA = seedData();
+  window.DATA_IS_SEED = true; // edits must not reach a real project
 })();

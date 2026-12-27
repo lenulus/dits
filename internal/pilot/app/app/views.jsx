@@ -200,6 +200,17 @@ function renderCustomerVisible(v) {
 
 const TARGETS = ['2026 Q2','2026 Q3','2026 Q4','2027 Q1'];
 const M_STATUSES = ['draft','ack_filed','ack_committed','in_flight','shipped','aborted'];
+/* Options for a status cell: the current status and those it may move to. A
+   status outside the workflow, like the "open" of older items, may move to any. */
+function statusOptions(kind, statuses) {
+  const all = statuses.map(s => ({ value:s, label: STATUS_LABEL[s] || s }));
+  return row => {
+    const next = window.DATA.NEXT_STATUSES?.[kind]?.[row.status];
+    const options = next ? all.filter(o => o.value === row.status || next.includes(o.value)) : all;
+    return options.some(o => o.value === row.status) ? options
+      : [{ value: row.status, label: STATUS_LABEL[row.status] || row.status }, ...options];
+  };
+}
 const R_STATUSES = ['draft','leadership_review','approved','backlog','resourced','rejected'];
 
 /* --------- Tree sort: parent first, then children in order. _depth set on each row. --------- */
@@ -528,7 +539,7 @@ function PortfolioView({ state, actions }) {
         { key:'title',    label:'Title',    width:260, group:'identity', frozen:true,
           render: renderTitleTree },
         { key:'status',   label:'Status',   width:130, group:'health', kind:'select',
-          options: M_STATUSES.map(s => ({ value:s, label: STATUS_LABEL[s] })),
+          options: statusOptions('milestone', M_STATUSES),
           render: renderStatus, sortable:true },
         { key:'ryg',      label:'RYG',      width:82, group:'health', kind:'select',
           options: [{value:'g',label:'Green'},{value:'y',label:'Yellow'},{value:'r',label:'Red'}],
@@ -606,7 +617,7 @@ function RfcsView({ state, actions }) {
         { key:'title', label:'Title', width:280, frozen:true,
           render: renderTitle },
         { key:'status', label:'Status', width:160, kind:'select',
-          options: R_STATUSES.map(s => ({value:s,label:STATUS_LABEL[s]})),
+          options: statusOptions('rfc', R_STATUSES),
           render: renderStatus },
         { key:'specifier', label:'Specifier', width:160,
           edit: ({value, commit, cancel}) => <ActorPicker value={value} commit={commit} cancel={cancel}/>,
@@ -708,7 +719,7 @@ function DecisionsView({ state, actions }) {
         { key:'summary', label:'What needs deciding', width:420,
           render: v => <span style={{color:'var(--ink-1)'}}>{v}</span> },
         { key:'status', label:'Status', width:130, kind:'select',
-          options: [{value:'open',label:'Open'},{value:'resolved',label:'Resolved'},{value:'escalated',label:'Escalated'}],
+          options: statusOptions('decision_block', ['open','resolved','escalated']),
           render: renderStatus },
         { key:'owner', label:'Owner', width:150,
           edit: ({value, commit, cancel}) => <ActorPicker value={value} commit={commit} cancel={cancel}/>,
@@ -742,7 +753,7 @@ function OutcomesView({ state, actions }) {
         { key:'milestone', label:'Milestone', width:120, frozen:true, readonly:true,
           render: v => <span style={{fontFamily:'var(--font-mono)', fontSize:11.5, color:'var(--accent)', fontWeight:500}}>{v}</span> },
         { key:'status', label:'Status', width:120, kind:'select',
-          options:[{value:'pending',label:'Pending'},{value:'completed',label:'Completed'},{value:'overdue',label:'Overdue'}],
+          options: statusOptions('outcome_assessment', ['pending','completed','overdue']),
           render: renderStatus },
         { key:'due', label:'SLA due', width:110, readonly:true,
           render: v => <span style={{fontFamily:'var(--font-mono)', fontSize:11, color:'var(--ink-3)'}}>{v}</span> },

@@ -254,9 +254,29 @@ type Diagnostic struct {
 type Meta struct {
 	Version         int              `json:"version"`
 	ProjectKey      string           `json:"project_key"`
+	WorkKinds       []WorkKind       `json:"work_kinds"`
+	Workflows       []Workflow       `json:"workflows"`
 	Taxonomies      []Taxonomy       `json:"taxonomies"`
 	Roles           []Role           `json:"roles"`
 	RoleConstraints []RoleConstraint `json:"role_constraints"`
+}
+
+// WorkKind is a kind of work item and the workflow it follows.
+type WorkKind struct {
+	Slug         string `json:"slug"`
+	WorkflowSlug string `json:"workflow_slug"`
+}
+
+// Workflow is a set of statuses and the allowed moves between them.
+type Workflow struct {
+	Slug     string `json:"slug"`
+	Statuses []struct {
+		Slug string `json:"slug"`
+	} `json:"statuses"`
+	Transitions []struct {
+		From string `json:"from"` // "*" means any
+		To   string `json:"to"`
+	} `json:"transitions"`
 }
 
 // Taxonomy is a named hierarchy of nodes work items can be classified into.

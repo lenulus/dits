@@ -43,15 +43,84 @@ function App() {
     setEvents([e, ...events]);
   }
 
-  /* persist fires the matching signed-event mutation against /api/mutate after
-     an optimistic local update. Fire-and-forget: the UI already reflects the
-     change; a full reload reconciles via /api/data. We never block on this. */
-  function persist(action, payload) {
-    fetch('/api/mutate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...payload }),
-    }).catch(err => console.warn('pilot: persist failed', action, err));
+  /* persist sends one change to /api/mutate after the optimistic local update.
+     Changes go out one at a time, in order. If one is refused, we say why and,
+     once the queue is empty, reload the server's data, which undoes it on screen.
+
+     A new item has a made-up ID until the server answers. tempId names it, so
+     that changes queued meanwhile reach the real item, or are dropped if it was
+     never created. */
+  const [notices, setNotices] = useState([]);
+  const queue    = React.useRef(Promise.resolve());
+  const pending  = React.useRef(0);
+  const stale    = React.useRef(false);
+  const realIds  = React.useRef({});   // temporary ID -> real ID, or null if refused
+  const noticeId = React.useRef(0);
+  const tempCount = React.useRef(0);
+
+  function notify(text) {
+    const n = { id: ++noticeId.current, text };
+    setNotices(ns => [...ns.filter(x => x.text !== text), n].slice(-3));
+  }
+
+  function tempIdFor(prefix) { return `${prefix}-NEW-${++tempCount.current}`; }
+
+  function persist(action, payload, tempId) {
+    if (window.DATA_IS_SEED) {
+      notify('This is sample data because DITS could not be reached. Changes are not saved.');
+      return;
+    }
+    pending.current++;
+    queue.current = queue.current.then(async () => {
+      try {
+        const body = { action, ...payload };
+        for (const k of ['id', 'dep', 'rfcId']) {
+          if (!(body[k] in realIds.current)) continue;
+          body[k] = realIds.current[body[k]];
+          if (body[k] === null) return;
+        }
+        const res = await fetch('/api/mutate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const out = await res.json().catch(() => ({}));
+        if (tempId && out.id) { realIds.current[tempId] = out.id; stale.current = true; }
+        if (!res.ok || out.ok === false) throw new Error(out.error || `server returned ${res.status}`);
+      } catch (err) {
+        console.warn('pilot: change not saved', action, err);
+        if (tempId && !(tempId in realIds.current)) realIds.current[tempId] = null;
+        stale.current = true;
+        notify('Not saved: ' + err.message.replace(/^pilot\/mcp: (\w+: )?/, ''));
+      } finally {
+        pending.current--;
+        if (stale.current && pending.current === 0) await reload();
+      }
+    });
+  }
+
+  /* reload replaces local state with the server's. If another change was made
+     meanwhile, it leaves the job to that change, whose result isn't in yet. */
+  async function reload() {
+    try {
+      const res = await fetch('/api/data');
+      if (!res.ok) throw new Error(`server returned ${res.status}`);
+      const live = await res.json();
+      if (!live.LOADED) throw new Error('DITS could not be reached');
+      if (pending.current > 0) return;
+      stale.current = false;
+      setMilestones(live.MILESTONES || []);
+      setRfcs(live.RFCS || []);
+      setLog(live.PILOT_LOG || []);
+      setDecisions(live.DECISIONS || []);
+      setOutcomes(live.OUTCOMES || []);
+      setBindings(live.ROLE_BINDINGS || []);
+      setEvents(live.EVENT_LOG || []);
+      setActiveId(id => realIds.current[id] || id);
+    } catch (err) {
+      console.warn('pilot: reload failed', err);
+      notify('The screen may show changes that were not saved. Reload the page to check.');
+    }
   }
 
   const actions = {
@@ -106,6 +175,7 @@ function App() {
       }));
       const b = bindings.find(x => x.id === id);
       pushEvent('work.role_bound', b?.milestone || '—', `role=${patch.role || '?'} · actor=${patch.actor || '?'}`);
+      if (!b?.actor && !patch.actor) return; // a new row with nobody in it yet
       persist('updateBinding', { id: b?.milestone, role: patch.role || b?.role, actor: patch.actor !== undefined ? patch.actor : b?.actor });
     },
     addLogEntry: ({ kind, body, milestone }) => {
@@ -116,7 +186,7 @@ function App() {
       persist('addLogEntry', { id: milestone, kind, body });
     },
     newMilestone: () => {
-      const id = 'PROJ-' + Math.floor(220 + Math.random()*40);
+      const id = tempIdFor('PROJ');
       const m = { id, kind:'milestone', title:'New milestone — name me', status:'draft', ryg:'g',
         specifierAck:'pending', builderAck:'pending', ackHistory:[],
         specifier:'ejackson', builder:null, pilot:null, target:'2026 Q3',
@@ -125,23 +195,23 @@ function App() {
       setMilestones([m, ...milestones]);
       pushEvent('work.created', id, 'kind=milestone');
       setActiveId(id); setActiveKind('milestone');
-      persist('newMilestone', { title: m.title });
+      persist('newMilestone', { title: m.title }, id);
     },
     newRfc: () => {
-      const id = 'PROJ-' + Math.floor(160 + Math.random()*30);
+      const id = tempIdFor('PROJ');
       const r = { id, kind:'rfc', title:'New RFC — name me', status:'draft', specifier:'ejackson', target:'—', summary:'', age:'0d', sig: rand8() };
       setRfcs([r, ...rfcs]);
       pushEvent('work.created', id, 'kind=rfc');
       setActiveId(id); setActiveKind('rfc');
-      persist('newRfc', { title: r.title });
+      persist('newRfc', { title: r.title }, id);
     },
     newDecision: () => {
-      const id = 'DB-' + Math.floor(95 + Math.random()*30);
+      const id = tempIdFor('DB');
       const d = { id, milestone:'PROJ-198', status:'open', opened: today(), idleDays:0, owner:'krivas', summary:'What is the impasse?' };
       setDecisions([d, ...decisions]);
       pushEvent('work.created', id, 'kind=decision_block');
       setActiveId(id); setActiveKind('decision');
-      persist('newDecision', { title: d.summary });
+      persist('newDecision', { title: d.summary }, id);
     },
     newBinding: () => {
       const id = 'rb-' + (bindings.length + 1);
@@ -167,7 +237,7 @@ function App() {
     },
     spawnMilestone: (rfcId) => {
       const rfc = rfcs.find(r => r.id === rfcId);
-      const id = 'PROJ-' + Math.floor(220 + Math.random()*40);
+      const id = tempIdFor('PROJ');
       const m = {
         id, kind:'milestone',
         title: rfc ? `${rfc.title} — v1` : 'New milestone — name me',
@@ -185,7 +255,7 @@ function App() {
       setMilestones([m, ...milestones]);
       pushEvent('work.created', id, `kind=milestone · from_rfc=${rfcId}`);
       setView('portfolio'); setActiveId(id); setActiveKind('milestone'); setActiveTab(null);
-      persist('spawnMilestone', { title: m.title, rfcId });
+      persist('spawnMilestone', { title: m.title, rfcId }, id);
     },
     addDep: (id, depId) => {
       setMilestones(ms => ms.map(m => m.id === id ? { ...m, deps: [...(m.deps || []), depId] } : m));
@@ -427,6 +497,17 @@ function App() {
       </div>
 
       <CmdPalette open={cmdOpen} onClose={() => setCmdOpen(false)} actions={actions} state={state}/>
+
+      {notices.length > 0 && (
+        <div className="notices" role="alert">
+          {notices.map(n => (
+            <div key={n.id} className="notice">
+              <span>{n.text}</span>
+              <button aria-label="Dismiss" onClick={() => setNotices(ns => ns.filter(x => x.id !== n.id))}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="hintbar">
         <span><span className="kbd">⌘K</span>palette</span>

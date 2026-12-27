@@ -4,6 +4,7 @@
    Frozen left columns. Per-column sort + filter. Inline quick-add row.
 
    columns: [{key, label, width, frozen, kind, options, render, edit, align, num, sortable, filterable, readonly}]
+   options: a list, or a function of the row returning one.
    rows: opaque objects with row.id
    onUpdate(id, patch), onAddRow(draft), onSelectRow(id) — open detail.
 */
@@ -194,7 +195,9 @@ function Sheet({
   }
 
   // Render a cell — editor when in editing, otherwise display
-  function CellRenderer({ row, rowIdx, col, colIdx }) {
+  // A plain function, not a component: as a component defined in here it would
+  // be remounted on every render, losing whatever is being typed in a cell.
+  function renderCell({ row, rowIdx, col, colIdx }) {
     const isEditing = editing && editing.rowKey === rowKey(row) && editing.colKey === col.key;
     const isFocus   = focus.r === rowIdx && focus.c === colIdx;
     const val = row[col.key];
@@ -210,7 +213,7 @@ function Sheet({
     // Inline text/select editor
     if (isEditing) {
       return (
-        <CellEditor kind={col.kind} options={col.options}
+        <CellEditor kind={col.kind} options={typeof col.options === 'function' ? col.options(row) : col.options}
           value={val}
           onCommit={v => commitEdit(row, col, v)}
           onCancel={cancelEdit}
@@ -343,7 +346,7 @@ function Sheet({
                       <td key={c.key}
                         className={(c.frozen ? 'is-frozen ' : '') + (c.num ? 'is-num' : '') + (c._isGroupSummary ? ' is-summary' : '')}
                         style={c.frozen ? { left: frozenLeftOf(ci, displayColumns, !!selectedIds) } : undefined}>
-                        <CellRenderer row={row} rowIdx={ri} col={c} colIdx={ci}/>
+                        {renderCell({ row, rowIdx: ri, col: c, colIdx: ci })}
                       </td>
                     ))}
                   </tr>

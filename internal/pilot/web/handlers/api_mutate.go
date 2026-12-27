@@ -3,7 +3,7 @@
 // request names one prototype action and carries its args; the handler maps it
 // to exactly one mcp.Client mutator (sometimes two, for the few actions that
 // are inherently a create-then-link or an accept-both). It returns
-// {"ok":true} or {"ok":false,"error":"…"}.
+// {"ok":true}, with the new item's "id" after a create, or {"ok":false,"error":"…"}.
 //
 // The prototype speaks in shared ids (PROJ-204, DB-091, OA-031, …). The dits_*
 // tools resolve shared ids themselves, so ids pass straight through to the
@@ -73,104 +73,99 @@ type mutateReq struct {
 }
 
 // postAPIMutate decodes one mutation request, dispatches it to the client, and
-// writes the JSON envelope. The UI does not block on the response (it updated
-// optimistically), so a non-2xx here just gets logged client-side.
+// writes the JSON envelope. The UI has already updated optimistically; on an
+// error it shows the message and reloads /api/data.
 func (s *Server) postAPIMutate(w http.ResponseWriter, r *http.Request) {
 	var req mutateReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeMutateJSON(w, http.StatusBadRequest, false, "bad request: "+err.Error())
+		writeMutateJSON(w, http.StatusBadRequest, "", "bad request: "+err.Error())
 		return
 	}
-	if err := s.dispatchMutate(r.Context(), req); err != nil {
-		writeMutateJSON(w, http.StatusBadGateway, false, err.Error())
+	newID, err := s.dispatchMutate(r.Context(), req)
+	s.Indicators.Invalidate() // even on an error: an earlier step may have been saved
+	if err != nil {
+		writeMutateJSON(w, http.StatusBadGateway, newID, err.Error())
 		return
 	}
-	s.Indicators.Invalidate()
-	writeMutateJSON(w, http.StatusOK, true, "")
+	writeMutateJSON(w, http.StatusOK, newID, "")
 }
 
 // dispatchMutate routes one action to its mcp.Client mutator(s). Unknown
 // actions are a no-op success so a new prototype action never 502s the UI
-// before its server mapping lands.
-func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) error {
+// before its server mapping lands. newID is set by actions that create an item.
+func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID string, err error) {
 	c := s.Client
 	switch req.Action {
 	case "updateMilestone", "updateRfc":
-		return s.applyPatch(ctx, req.ID, req.Patch)
+		return "", s.applyPatch(ctx, req.ID, req.Patch)
 
 	case "setAck":
-		return ackAction(ctx, c, req.ID, req.Who, req.AckAct, req.Note)
+		return "", ackAction(ctx, c, req.ID, req.Who, req.AckAct, req.Note)
 	case "acceptBoth", "commitAck":
 		if err := c.AckAccept(ctx, req.ID, "specifier", req.Note); err != nil {
-			return err
+			return "", err
 		}
-		return c.AckAccept(ctx, req.ID, "builder", req.Note)
+		return "", c.AckAccept(ctx, req.ID, "builder", req.Note)
 	case "amendAck":
 		// Material amendment that auto-clears both ACKs (scope_change default).
 		amendType := req.Kind
 		if amendType == "" {
 			amendType = "scope_change"
 		}
-		return c.AckAmend(ctx, req.ID, amendType, nil, req.Note)
+		return "", c.AckAmend(ctx, req.ID, amendType, nil, req.Note)
 	case "ackFile":
-		return c.AckFile(ctx, req.ID, req.ScopeSummary, req.DeliveryTiming, req.TargetOutcome, req.AcceptanceCriteria)
+		return "", c.AckFile(ctx, req.ID, req.ScopeSummary, req.DeliveryTiming, req.TargetOutcome, req.AcceptanceCriteria)
 
 	case "addStatusUpdate":
-		return c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "status"}))
+		return "", c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "status"}))
 	case "addRisk":
 		sev := req.Severity
 		if sev == "" {
 			sev = "medium"
 		}
-		return c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "risk", Severity: sev, By: req.By}))
+		return "", c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "risk", Severity: sev, By: req.By}))
 	case "addNextStep":
-		return c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "next", Owner: req.Owner}))
+		return "", c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: "next", Owner: req.Owner}))
 	case "addLogEntry":
-		return c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: req.Kind}))
+		return "", c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: req.Kind}))
 
 	case "updateBinding":
 		// A binding edit sets the actor on a role; clearing it unbinds.
 		if req.Actor == "" {
-			return c.UnbindRole(ctx, req.ID, req.Role, req.Actor)
+			return "", c.UnbindRole(ctx, req.ID, req.Role, req.Actor)
 		}
-		return c.BindRole(ctx, req.ID, req.Role, req.Actor)
+		return "", c.BindRole(ctx, req.ID, req.Role, req.Actor)
 
 	case "addDep":
-		return c.Link(ctx, req.ID, "depends_on", req.Dep)
+		return "", c.Link(ctx, req.ID, "depends_on", req.Dep)
 	case "removeDep":
-		return c.Unlink(ctx, req.ID, "depends_on", req.Dep)
+		return "", c.Unlink(ctx, req.ID, "depends_on", req.Dep)
 
 	case "setStages":
-		return c.ScheduleSet(ctx, req.ID, req.Stages)
+		return "", c.ScheduleSet(ctx, req.ID, req.Stages)
 
 	case "spawnMilestone":
-		newID, err := c.WorkCreate(ctx, "milestone", req.Title, req.Body)
-		if err != nil {
-			return err
+		newID, err = c.WorkCreate(ctx, "milestone", req.Title, req.Body)
+		if err == nil && req.RfcID != "" {
+			err = c.Link(ctx, newID, "derived_from", req.RfcID)
 		}
-		if req.RfcID != "" {
-			return c.Link(ctx, newID, "derived_from", req.RfcID)
-		}
-		return nil
+		return newID, err
 	case "newMilestone":
-		_, err := c.WorkCreate(ctx, "milestone", req.Title, req.Body)
-		return err
+		return c.WorkCreate(ctx, "milestone", req.Title, req.Body)
 	case "newRfc":
-		_, err := c.WorkCreate(ctx, "rfc", req.Title, req.Body)
-		return err
+		return c.WorkCreate(ctx, "rfc", req.Title, req.Body)
 	case "newDecision":
-		_, err := c.WorkCreate(ctx, "decision_block", req.Title, req.Body)
-		return err
+		return c.WorkCreate(ctx, "decision_block", req.Title, req.Body)
 
 	case "updateDecision":
-		return s.applyDecisionPatch(ctx, req.ID, req.Patch)
+		return "", s.applyDecisionPatch(ctx, req.ID, req.Patch)
 	case "updateOutcome":
-		return s.applyOutcomePatch(ctx, req.ID, req.Patch)
+		return "", s.applyOutcomePatch(ctx, req.ID, req.Patch)
 
 	default:
 		// Unknown action: succeed silently so an unmapped prototype action does
 		// not surface as a write failure. Server-side mappings catch up later.
-		return nil
+		return "", nil
 	}
 }
 
@@ -337,13 +332,17 @@ func boolStr(v any) string {
 	return "false"
 }
 
-// writeMutateJSON writes the {ok,error} envelope with the given status.
-func writeMutateJSON(w http.ResponseWriter, status int, ok bool, errMsg string) {
+// writeMutateJSON writes the response with the given status. errMsg is empty on
+// success. newID can come with an error, if a later step failed after a create.
+func writeMutateJSON(w http.ResponseWriter, status int, newID, errMsg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	resp := map[string]any{"ok": ok}
+	resp := map[string]any{"ok": errMsg == ""}
 	if errMsg != "" {
 		resp["error"] = errMsg
+	}
+	if newID != "" {
+		resp["id"] = newID
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }

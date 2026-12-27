@@ -49,6 +49,11 @@ type apiPayload struct {
 	// auth lands (Track F), default to the actor with the most role bindings so
 	// the attention view has content; the app falls back to a constant.
 	CURRENT_USER string `json:"CURRENT_USER"`
+	// NEXT_STATUSES maps kind → status → the statuses it may move to.
+	NEXT_STATUSES map[string]map[string][]string `json:"NEXT_STATUSES"`
+	// LOADED is false if DITS couldn't be reached, so that the app doesn't take
+	// the resulting empty sections for an empty project.
+	LOADED bool `json:"LOADED"`
 }
 
 // pickCurrentUser returns the actor with the most role bindings, or "".
@@ -270,7 +275,7 @@ func (s *Server) buildAPIData(ctx context.Context) apiPayload {
 	rfcs, _ := s.Client.WorkList(ctx, mcp.Filters{Kind: "rfc"})
 	decisions, _ := s.Client.WorkList(ctx, mcp.Filters{Kind: "decision_block"})
 	outcomes, _ := s.Client.WorkList(ctx, mcp.Filters{Kind: "outcome_assessment"})
-	meta, _ := s.Client.MetaGet(ctx)
+	meta, metaErr := s.Client.MetaGet(ctx)
 	actorRecs, _ := s.Client.ActorList(ctx)
 	allEvents, _ := s.Client.EventsList(ctx, "", "", 400)
 
@@ -302,7 +307,38 @@ func (s *Server) buildAPIData(ctx context.Context) apiPayload {
 		ACK_AMENDMENTS:   buildAPIAmendments(allEvents, shared),
 		INDICATORS:       s.buildAPIIndicators(ctx),
 		CURRENT_USER:     pickCurrentUser(roleBindings),
+		NEXT_STATUSES:    buildNextStatuses(meta),
+		LOADED:           metaErr == nil,
 	}
+}
+
+// --- NEXT_STATUSES ---
+
+// buildNextStatuses lists the moves DITS will accept. Kinds whose workflow has
+// no transitions are left out: they allow any move.
+func buildNextStatuses(meta mcp.Meta) map[string]map[string][]string {
+	out := map[string]map[string][]string{}
+	for _, k := range meta.WorkKinds {
+		for _, wf := range meta.Workflows {
+			if wf.Slug != k.WorkflowSlug || len(wf.Transitions) == 0 {
+				continue
+			}
+			next := map[string][]string{}
+			for _, from := range wf.Statuses {
+				next[from.Slug] = []string{}
+				for _, to := range wf.Statuses {
+					for _, t := range wf.Transitions {
+						if to.Slug != from.Slug && (t.From == "*" || t.From == from.Slug) && (t.To == "*" || t.To == to.Slug) {
+							next[from.Slug] = append(next[from.Slug], to.Slug)
+							break
+						}
+					}
+				}
+			}
+			out[k.Slug] = next
+		}
+	}
+	return out
 }
 
 // --- ACTORS ---
