@@ -225,6 +225,31 @@ type Review struct {
 	RequestedAt time.Time
 	Verdict     string // empty while pending; approve, request_changes, reject
 	ReviewedBy  ActorID
+	ReviewedAt  *time.Time
 	Comment     string
 	Stale       bool // the work was redone or reopened after this verdict
+}
+
+// Approvals counts the reviewers whose latest verdict approves the current
+// version of the work. Actors who worked on the item can't approve it.
+func (wi *WorkItem) Approvals() int {
+	latest := map[ActorID]Review{}
+	for _, r := range wi.Reviews {
+		if r.ReviewedAt == nil {
+			continue
+		}
+		if prev, ok := latest[r.ReviewedBy]; !ok || !r.ReviewedAt.Before(*prev.ReviewedAt) {
+			latest[r.ReviewedBy] = r
+		}
+	}
+	for _, a := range wi.Attempts {
+		delete(latest, a.ActorID)
+	}
+	n := 0
+	for _, r := range latest {
+		if r.Verdict == VerdictApprove && !r.Stale {
+			n++
+		}
+	}
+	return n
 }

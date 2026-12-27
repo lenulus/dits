@@ -257,6 +257,40 @@ func (m *MetaConfig) ValidateStatusChange(kindSlug, from, to string) error {
 	return fmt.Errorf("workflow %q does not allow %s -> %s", w.Slug, from, to)
 }
 
+// RequiredReviews returns how many approvals items of a kind need before they
+// can be closed. Kinds without a policy need none.
+func (m *MetaConfig) RequiredReviews(kindSlug string) int {
+	for _, p := range m.ReviewPolicies {
+		if p.WorkKindSlug == kindSlug {
+			return p.RequiredReviews
+		}
+	}
+	return 0
+}
+
+// SetRequiredReviews sets how many approvals a kind needs. Zero removes its
+// policy.
+func (m *MetaConfig) SetRequiredReviews(kindSlug string, n int) error {
+	if !m.HasWorkKind(kindSlug) {
+		return fmt.Errorf("unknown work kind %q", kindSlug)
+	}
+	if n < 0 {
+		return fmt.Errorf("required reviews can't be negative")
+	}
+	policies := []ReviewPolicy{}
+	for _, p := range m.ReviewPolicies {
+		if p.WorkKindSlug != kindSlug {
+			policies = append(policies, p)
+		}
+	}
+	if n > 0 {
+		policies = append(policies, ReviewPolicy{WorkKindSlug: kindSlug, RequiredReviews: n})
+	}
+	m.ReviewPolicies = policies
+	m.Version++
+	return nil
+}
+
 func (m *MetaConfig) GetLeasePolicy(kindSlug string) *LeasePolicy {
 	for i := range m.LeasePolicies {
 		if m.LeasePolicies[i].WorkKindSlug == kindSlug {

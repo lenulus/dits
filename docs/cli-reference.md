@@ -366,6 +366,14 @@ dits meta type list
 
 Adds/lists work kinds. Default workflow: `default`.
 
+### dits meta review-policy set
+
+```
+dits meta review-policy set <kind> <approvals>
+```
+
+Requires that many approvals (`dits work review-complete --verdict approve`) before items of a kind can be closed. `0` removes the requirement. See section 7.5 of the spec for what counts.
+
 ### dits meta workflow show / list
 
 ```

@@ -625,3 +625,91 @@ func TestCheckpointRenewsLease(t *testing.T) {
 		t.Errorf("checkpoint lost when no renewals remain: %d", len(wi.Checkpoints))
 	}
 }
+
+func TestRequiredReviews(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	worker := w.ActorID()
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.SetRequiredReviews("nope", 1); err == nil {
+		t.Error("policy for an unknown kind accepted")
+	}
+	if err := meta.SetRequiredReviews("task", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+
+	create := func(kind string) domain.WorkItemID {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem.ID
+	}
+	if _, err := w.Close(ctx, create("issue")); err != nil {
+		t.Errorf("kind without a policy: %v", err)
+	}
+
+	id := create("task")
+	do := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func() {
+		t.Helper()
+		do(w.Lease(ctx, id))
+		do(w.Start(ctx, id))
+		do(w.Complete(ctx, id, ""))
+		do(w.LeaseRelease(ctx, id, ""))
+	}
+	review := func(actor domain.ActorID, verdict string) {
+		t.Helper()
+		w.Proj.Config.ActorID = actor
+		defer func() { w.Proj.Config.ActorID = worker }()
+		do(w.Review(ctx, id, "ok?"))
+		do(w.ReviewComplete(ctx, id, "", verdict, ""))
+	}
+	refused := func(have string) {
+		t.Helper()
+		_, err := w.Close(ctx, id)
+		_, err2 := w.SetStatus(ctx, id, "open", "closed")
+		for _, err := range []error{err, err2} {
+			if err == nil || !strings.Contains(err.Error(), have+" of 2 required approvals") {
+				t.Fatalf("want refusal with %s of 2 approvals, got %v", have, err)
+			}
+		}
+	}
+
+	finish()
+	refused("0")
+	review(worker, "approve") // own work
+	refused("0")
+	review("actor_bob", "approve")
+	review("actor_bob", "approve") // counts once
+	refused("1")
+	review("actor_carol", "approve")
+	review("actor_carol", "request_changes") // changed their mind
+	refused("1")
+	finish() // both of Bob's approvals are now stale
+	refused("0")
+	review("actor_bob", "approve")
+	review("actor_carol", "approve")
+	do(w.Close(ctx, id))
+	do(w.Reopen(ctx, id))
+	refused("0")
+
+	// Removing the policy removes the requirement.
+	if err := meta.SetRequiredReviews("task", 0); err != nil {
+		t.Fatal(err)
+	}
+	do(nil, w.Proj.DB.SaveMeta(ctx, meta))
+	do(w.Close(ctx, id))
+}

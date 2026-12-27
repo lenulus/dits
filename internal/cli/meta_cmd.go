@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
@@ -62,6 +63,13 @@ var metaShowCmd = &cobra.Command{
 		}
 
 		fmt.Printf("\nPriorities: %v\n", meta.Priorities)
+
+		if len(meta.ReviewPolicies) > 0 {
+			fmt.Println("\nApprovals required to close:")
+			for _, p := range meta.ReviewPolicies {
+				fmt.Printf("  %-20s %d\n", p.WorkKindSlug, p.RequiredReviews)
+			}
+		}
 		return nil
 	},
 }
@@ -349,7 +357,56 @@ var metaWorkflowListCmd = &cobra.Command{
 	},
 }
 
+// --- Review policy ---
+
+var metaReviewPolicyCmd = &cobra.Command{
+	Use:   "review-policy",
+	Short: "Manage how many approvals a kind needs before it can be closed",
+}
+
+var metaReviewPolicySetCmd = &cobra.Command{
+	Use:   "set <kind> <approvals>",
+	Short: "Require approvals before closing items of a kind (0: none)",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		n, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("approvals must be a number, got %q", args[1])
+		}
+
+		proj, err := loadProject()
+		if err != nil {
+			return err
+		}
+		defer proj.DB.Close()
+
+		ctx := context.Background()
+		meta, err := proj.DB.GetCurrentMeta(ctx)
+		if err != nil {
+			return err
+		}
+		if meta == nil {
+			return fmt.Errorf("no meta configuration found")
+		}
+
+		prevVersion := meta.Version
+		if err := meta.SetRequiredReviews(args[0], n); err != nil {
+			return err
+		}
+		if err := proj.DB.SaveMetaIfVersion(ctx, meta, prevVersion); err != nil {
+			if err == store.ErrMetaConflict {
+				return fmt.Errorf("meta was modified concurrently; please retry")
+			}
+			return err
+		}
+		fmt.Printf("Closing %q items requires %d approvals (version %d)\n", args[0], n, meta.Version)
+		return nil
+	},
+}
+
 func init() {
+	metaCmd.AddCommand(metaReviewPolicyCmd)
+	metaReviewPolicyCmd.AddCommand(metaReviewPolicySetCmd)
 	metaCmd.AddCommand(metaShowCmd)
 	metaCmd.AddCommand(metaLabelCmd)
 	metaCmd.AddCommand(metaTypeCmd)

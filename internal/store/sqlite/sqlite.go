@@ -84,7 +84,8 @@ func (s *Store) migrate() error {
 //	1: completed_attempt
 //	2: plans, handoffs, reviews
 //	3: failed_attempt
-const derivedStateVersion = 3
+//	4: when each review was completed
+const derivedStateVersion = 4
 
 func (s *Store) backfill() error {
 	var version int

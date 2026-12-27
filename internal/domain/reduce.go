@@ -463,6 +463,8 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		}
 		for i := range wi.Reviews {
 			if rv := &wi.Reviews[i]; rv.ID == p.ReviewID {
+				t := e.Timestamp
+				rv.ReviewedAt = &t
 				rv.Verdict, rv.ReviewedBy, rv.Comment, rv.Stale = p.Verdict, e.ActorID, p.Comment, false
 			}
 		}

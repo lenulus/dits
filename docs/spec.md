@@ -388,6 +388,12 @@ Events are validated against meta at creation time:
 - `work.artifact_added` / `work.evidence_attached`: `artifact_type` must exist (if non-empty)
 - `work.linked` / `work.unlinked`: `relation_type` must exist in `relation_types`
 
+### 7.5 Review Policies
+
+`review_policies` sets `required_reviews` per work kind; kinds without a policy need none. An item can't be closed, by `work.closed` or by setting the status to `closed`, until that many different actors approve it. What counts is each actor's latest verdict, if it is `approve` and isn't stale: a verdict goes stale when another attempt completes or the item is reopened. Actors who ran an attempt on the item can't approve it.
+
+Clients check this when they create the event. As with other protocol rules, the server doesn't reject a synced `work.closed` that lacks approvals, such as one from an older client.
+
 ---
 
 ## 8. Synchronization Protocol

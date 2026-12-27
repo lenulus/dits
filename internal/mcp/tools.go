@@ -735,7 +735,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_close",
-		mcp.WithDescription("Close a work item."),
+		mcp.WithDescription("Close a work item. Fails if its kind requires approvals (see dits_meta_show) and it doesn't have enough: request one with dits_work_review."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)

@@ -462,12 +462,24 @@ func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.Work
 	if err != nil {
 		return nil, err
 	}
+	if err := checkApprovals(wi, meta); err != nil {
+		return nil, err
+	}
 	if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
 		if err := meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus); err != nil {
 			return nil, err
 		}
 	}
 	return w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
+}
+
+// checkApprovals enforces the kind's review policy before an item is closed.
+func checkApprovals(wi *domain.WorkItem, meta *domain.MetaConfig) error {
+	required, have := meta.RequiredReviews(wi.Kind), wi.Approvals()
+	if have >= required {
+		return nil
+	}
+	return fmt.Errorf("cannot close: %d of %d required approvals; reviews before the latest changes, and by actors who worked on the item, don't count", have, required)
 }
 
 // Reopen returns an item to its kind's initial status, whatever the workflow's
@@ -488,6 +500,11 @@ func (w *WorkOps) SetStatus(ctx context.Context, id domain.WorkItemID, from, to 
 	}
 	if err := meta.ValidateStatusChange(wi.Kind, wi.Status, to); err != nil {
 		return nil, err
+	}
+	if to == domain.ClosedStatus {
+		if err := checkApprovals(wi, meta); err != nil {
+			return nil, err
+		}
 	}
 	return w.simpleEvent(ctx, id, domain.EventWorkStatusSet, domain.StatusSetPayload{From: from, To: to}, true)
 }
