@@ -260,7 +260,7 @@ dits work lease-release PROJ-10
 
 # Human reviews the output
 dits work review PROJ-10 --scope "Documentation accuracy and completeness"
-dits work comment PROJ-10 --body "Looks good, merging."
+dits work review-complete PROJ-10 --verdict approve --comment "Looks good, merging."
 dits work close PROJ-10
 ```
 
@@ -273,7 +273,7 @@ dits work plan PROJ-11 --summary "Batch N+1 queries in user service" \
   --plan "Add DataLoader pattern to user resolver. Expected 60% reduction in DB calls."
 
 # Human reviews and decides
-dits work comment PROJ-11 --body "Approved. Also add caching for the hot path."
+dits work plan-accept PROJ-11 --comment "Also add caching for the hot path."
 dits work close PROJ-11
 
 # Agent creates execution work item from the approved plan

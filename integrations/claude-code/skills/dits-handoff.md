@@ -30,7 +30,7 @@ Don't hand off just to avoid finishing.
 ```
 dits_work_handoff(
   id="PROJ-42",
-  to="reviewer-alice",
+  to="actor_3e5e066445f40eb8",
   context="Attempt 3 produced a working binary but failing e2e test
            `auth_login`. See artifact `trace.log`. Needs a judge call
            on whether this is acceptable partial output."
@@ -39,6 +39,12 @@ dits_work_handoff(
 
 The `context` field is free-form but should answer three questions:
 **where am I**, **why am I stopping**, and **what should you do next**.
+
+## Receiving a handoff
+
+`dits_work_show` lists handoffs. Answer one addressed to your actor ID with
+`dits_work_handoff_accept`, or `dits_work_handoff_reject` with a reason, then
+lease the item as usual.
 
 ## Cross-reference: dependencies
 

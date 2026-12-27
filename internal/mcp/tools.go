@@ -56,6 +56,7 @@ func redactedArgs(args map[string]any) map[string]any {
 		"server": true, "claimed_by": true, "blocked": true,
 		"include_closed": true, "ready": true, "retryable": true,
 		"progress": true, "confidence": true, "duration_secs": true,
+		"plan_id": true, "handoff_id": true, "review_id": true,
 	}
 	out := make(map[string]any, len(allow))
 	for k, v := range args {
@@ -629,6 +630,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		}
 		return jsonResult(res)
 	}))
+
+	registerDecisionTools(s, cfg)
 
 	s.AddTool(mcp.NewTool("dits_work_link",
 		mcp.WithDescription("Add a relation (depends_on, relates_to, etc.) between work items."),

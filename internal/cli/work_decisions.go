@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/workops"
+	"github.com/spf13/cobra"
+)
+
+// workItemCmd builds a `dits work <use> <id>` command around run.
+func workItemCmd(use, short string, run func(ctx context.Context, cmd *cobra.Command, w *workops.WorkOps, wi *domain.WorkItem) error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use + " <id>",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			w, err := openWorkOps()
+			if err != nil {
+				return err
+			}
+			defer w.Shutdown()
+			ctx := context.Background()
+			wi, err := w.ResolveWorkItem(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			return run(ctx, cmd, w, wi)
+		},
+	}
+}
+
+func planDecisionCmd(use, short string, accept bool, commentFlag, done string) *cobra.Command {
+	cmd := workItemCmd(use, short, func(ctx context.Context, cmd *cobra.Command, w *workops.WorkOps, wi *domain.WorkItem) error {
+		plan, _ := cmd.Flags().GetString("plan-id")
+		comment, _ := cmd.Flags().GetString(commentFlag)
+		if _, err := w.DecidePlan(ctx, wi.ID, domain.EventID(plan), accept, comment); err != nil {
+			return err
+		}
+		fmt.Printf("%s plan on %s\n", done, workItemDisplayID(wi))
+		return nil
+	})
+	cmd.Flags().String("plan-id", "", "Plan ID (default: the only pending plan)")
+	return cmd
+}
+
+func handoffDecisionCmd(use, short string, accept bool, commentFlag, done string) *cobra.Command {
+	cmd := workItemCmd(use, short, func(ctx context.Context, cmd *cobra.Command, w *workops.WorkOps, wi *domain.WorkItem) error {
+		handoff, _ := cmd.Flags().GetString("handoff-id")
+		comment, _ := cmd.Flags().GetString(commentFlag)
+		if _, err := w.DecideHandoff(ctx, wi.ID, domain.HandoffID(handoff), accept, comment); err != nil {
+			return err
+		}
+		fmt.Printf("%s handoff of %s\n", done, workItemDisplayID(wi))
+		return nil
+	})
+	cmd.Flags().String("handoff-id", "", "Handoff ID (default: the only pending handoff to you)")
+	return cmd
+}
+
+func init() {
+	planAccept := planDecisionCmd("plan-accept", "Accept a proposed plan", true, "comment", "Accepted")
+	planAccept.Flags().String("comment", "", "Comment")
+	planReject := planDecisionCmd("plan-reject", "Reject a proposed plan", false, "reason", "Rejected")
+	planReject.Flags().String("reason", "", "Reason (required)")
+	planReject.MarkFlagRequired("reason")
+
+	handoffAccept := handoffDecisionCmd("handoff-accept", "Accept a handoff addressed to you", true, "comment", "Accepted")
+	handoffAccept.Flags().String("comment", "", "Comment")
+	handoffReject := handoffDecisionCmd("handoff-reject", "Reject a handoff addressed to you", false, "reason", "Rejected")
+	handoffReject.Flags().String("reason", "", "Reason (required)")
+	handoffReject.MarkFlagRequired("reason")
+
+	reviewComplete := workItemCmd("review-complete", "Record a verdict on a requested review", func(ctx context.Context, cmd *cobra.Command, w *workops.WorkOps, wi *domain.WorkItem) error {
+		review, _ := cmd.Flags().GetString("review-id")
+		verdict, _ := cmd.Flags().GetString("verdict")
+		comment, _ := cmd.Flags().GetString("comment")
+		if _, err := w.ReviewComplete(ctx, wi.ID, domain.ReviewID(review), verdict, comment); err != nil {
+			return err
+		}
+		fmt.Printf("Review of %s: %s\n", workItemDisplayID(wi), verdict)
+		return nil
+	})
+	reviewComplete.Flags().String("review-id", "", "Review ID (default: the only pending review)")
+	reviewComplete.Flags().String("verdict", "", "approve, request_changes or reject (required)")
+	reviewComplete.Flags().String("comment", "", "Comment")
+	reviewComplete.MarkFlagRequired("verdict")
+
+	workCmd.AddCommand(planAccept, planReject, handoffAccept, handoffReject, reviewComplete)
+}
+
+// printDecisions shows an item's plans, handoffs and reviews.
+func printDecisions(wi *domain.WorkItem) {
+	note := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		return " - " + s
+	}
+	if len(wi.Plans) > 0 {
+		fmt.Printf("\n--- Plans (%d) ---\n", len(wi.Plans))
+		for _, p := range wi.Plans {
+			fmt.Printf("  [%s] %s  %s%s\n", p.Status, p.EventID, p.Summary, note(p.Comment))
+		}
+	}
+	if len(wi.Handoffs) > 0 {
+		fmt.Printf("\n--- Handoffs (%d) ---\n", len(wi.Handoffs))
+		for _, h := range wi.Handoffs {
+			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, h.From, h.To, h.Context, note(h.Comment))
+		}
+	}
+	if len(wi.Reviews) > 0 {
+		fmt.Printf("\n--- Reviews (%d) ---\n", len(wi.Reviews))
+		for _, r := range wi.Reviews {
+			state := r.Verdict
+			if state == "" {
+				state = domain.DecisionPending
+			} else {
+				state += " by " + string(r.ReviewedBy)
+			}
+			if r.Stale {
+				state += ", before the latest changes"
+			}
+			fmt.Printf("  [%s] %s  %s%s\n", state, r.ID, r.Scope, note(r.Comment))
+		}
+	}
+}

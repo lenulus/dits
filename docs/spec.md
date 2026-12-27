@@ -225,6 +225,9 @@ Protocol invariants enforced at event creation time:
 | `work.checkpointed` | Active attempt exists; actor is lease holder |
 | `work.blocked` | Work item is not already blocked |
 | `work.unblocked` | Work item is currently blocked |
+| `work.plan_accepted/rejected` | Plan was proposed and is undecided |
+| `work.handoff_accepted/rejected` | Handoff exists and is unanswered; actor is its recipient |
+| `work.review_completed` | Review was requested and has no verdict |
 
 During sync ingestion, protocol validation is advisory (log, don't reject). The reducer handles concurrent offline divergence via operational lineage resolution.
 
@@ -315,7 +318,7 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Each attempt has a unique AttemptID and number
 - Checkpoints recorded against current attempt
 - Attempt ends with: `execution_completed`, `execution_failed`, or `execution_abandoned`
-- Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `work.reopened`, or a `work.status_set` clears it; a later `pass` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.
+- Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `request_changes`/`reject` review, a `work.reopened`, or a `work.status_set` clears it; a later `pass`, `approve` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.
 
 ### 6.3 Blocked / Unblocked
 

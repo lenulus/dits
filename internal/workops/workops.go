@@ -18,6 +18,7 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lenulus/pf/internal/blob"
@@ -866,4 +867,104 @@ func (w *WorkOps) Discard(ctx context.Context, id domain.WorkItemID, subjectKind
 		domain.OutcomeDiscardedPayload{
 			SubjectKind: subjectKind, SubjectRef: subjectRef, Reason: reason,
 		}, false)
+}
+
+// ---------- Decisions on plans, handoffs and reviews ----------
+
+// pickPending returns ref if given, or else the ID of the only pending entry.
+func pickPending[T any](what, ref string, items []T, pending func(T) (id string, ok bool)) (string, error) {
+	if ref != "" {
+		return ref, nil
+	}
+	var ids []string
+	for _, it := range items {
+		if id, ok := pending(it); ok {
+			ids = append(ids, id)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("no pending %s", what)
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("%d pending %ss; specify one of: %s", len(ids), what, strings.Join(ids, ", "))
+}
+
+func (w *WorkOps) getWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
+	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err == nil && wi == nil {
+		err = fmt.Errorf("work item not found")
+	}
+	return wi, err
+}
+
+// DecidePlan accepts or rejects a proposed plan. planID may be empty if exactly
+// one plan is pending. A rejection needs a comment giving the reason.
+func (w *WorkOps) DecidePlan(ctx context.Context, id domain.WorkItemID, planID domain.EventID, accept bool, comment string) (*domain.WorkItem, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("plan", string(planID), wi.Plans, func(p domain.Plan) (string, bool) {
+		return string(p.EventID), p.Status == domain.DecisionPending
+	})
+	if err != nil {
+		return nil, err
+	}
+	if accept {
+		return w.simpleEvent(ctx, id, domain.EventWorkPlanAccepted,
+			domain.PlanAcceptedPayload{PlanEventID: domain.EventID(ref), Comment: comment}, false)
+	}
+	if comment == "" {
+		return nil, fmt.Errorf("a reason is required to reject a plan")
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkPlanRejected,
+		domain.PlanRejectedPayload{PlanEventID: domain.EventID(ref), Reason: comment}, false)
+}
+
+// DecideHandoff accepts or rejects a handoff addressed to the current actor.
+// handoffID may be empty if exactly one such handoff is pending.
+func (w *WorkOps) DecideHandoff(ctx context.Context, id domain.WorkItemID, handoffID domain.HandoffID, accept bool, comment string) (*domain.WorkItem, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("handoff to you", string(handoffID), wi.Handoffs, func(h domain.Handoff) (string, bool) {
+		return string(h.ID), h.Status == domain.DecisionPending && h.To == w.ActorID()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if accept {
+		return w.simpleEvent(ctx, id, domain.EventWorkHandoffAccepted,
+			domain.HandoffAcceptedPayload{HandoffID: domain.HandoffID(ref), Comment: comment}, false)
+	}
+	if comment == "" {
+		return nil, fmt.Errorf("a reason is required to reject a handoff")
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkHandoffRejected,
+		domain.HandoffRejectedPayload{HandoffID: domain.HandoffID(ref), Reason: comment}, false)
+}
+
+// ReviewComplete records a verdict on a requested review. reviewID may be empty
+// if exactly one review is pending.
+func (w *WorkOps) ReviewComplete(ctx context.Context, id domain.WorkItemID, reviewID domain.ReviewID, verdict, comment string) (*domain.WorkItem, error) {
+	switch verdict {
+	case domain.VerdictApprove, domain.VerdictRequestChanges, domain.VerdictReject:
+	default:
+		return nil, fmt.Errorf("unknown verdict %q: use approve, request_changes or reject", verdict)
+	}
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := pickPending("review", string(reviewID), wi.Reviews, func(r domain.Review) (string, bool) {
+		return string(r.ID), r.Verdict == ""
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkReviewCompleted,
+		domain.ReviewCompletedPayload{ReviewID: domain.ReviewID(ref), Verdict: verdict, Comment: comment}, false)
 }

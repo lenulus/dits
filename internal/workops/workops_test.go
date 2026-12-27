@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/store"
 	"github.com/lenulus/pf/internal/workops"
@@ -385,5 +386,98 @@ func TestLeaseRenew_Expired(t *testing.T) {
 	}
 	if _, err := w.Complete(ctx, id, "done"); err != nil {
 		t.Fatalf("complete: %v", err)
+	}
+}
+
+func TestPlanHandoffReviewDecisions(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	me := w.ActorID()
+	created, err := w.CreateWorkItem(ctx, "task", "x", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+	must := func(wi *domain.WorkItem, err error) *domain.WorkItem {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	fails := func(want string) func(*domain.WorkItem, error) {
+		return func(_ *domain.WorkItem, err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected error containing %q, got %v", want, err)
+			}
+		}
+	}
+
+	// Plans.
+	fails("no pending plan")(w.DecidePlan(ctx, id, "", true, ""))
+	must(w.Plan(ctx, id, "A", "do A"))
+	wi := must(w.Plan(ctx, id, "B", "do B"))
+	fails("2 pending plans")(w.DecidePlan(ctx, id, "", true, ""))
+	fails("reason is required")(w.DecidePlan(ctx, id, wi.Plans[0].EventID, false, ""))
+	must(w.DecidePlan(ctx, id, wi.Plans[0].EventID, false, "too slow"))
+	wi = must(w.DecidePlan(ctx, id, "", true, "go"))
+	if wi.Plans[0].Status != "rejected" || wi.Plans[0].Comment != "too slow" || wi.Plans[1].Status != "accepted" || wi.Plans[1].DecidedBy != me {
+		t.Errorf("plans: %+v", wi.Plans)
+	}
+	fails("already accepted")(w.DecidePlan(ctx, id, wi.Plans[1].EventID, false, "no"))
+	fails("not found")(w.DecidePlan(ctx, id, "evt_missing", true, ""))
+
+	// Handoffs: only the recipient may answer.
+	if _, err := w.Handoff(ctx, id, "actor_bob", "please finish"); err != nil {
+		t.Fatal(err)
+	}
+	wi = must(nil, nil)
+	fails("no pending handoff to you")(w.DecideHandoff(ctx, id, "", true, ""))
+	fails("addressed to actor_bob")(w.DecideHandoff(ctx, id, wi.Handoffs[0].ID, true, ""))
+	w.Proj.Config.ActorID = "actor_bob"
+	wi = must(w.DecideHandoff(ctx, id, "", true, "mine"))
+	if h := wi.Handoffs[0]; h.Status != "accepted" || h.From != me || h.Comment != "mine" {
+		t.Errorf("handoff: %+v", h)
+	}
+	fails("already accepted")(w.DecideHandoff(ctx, id, wi.Handoffs[0].ID, false, "no"))
+	w.Proj.Config.ActorID = me
+
+	// Reviews decide whether completed work stands.
+	finish := func() {
+		t.Helper()
+		if _, err := w.Lease(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		must(w.Complete(ctx, id, ""))
+		must(w.LeaseRelease(ctx, id, ""))
+	}
+	finish()
+	if _, err := w.Review(ctx, id, "quality"); err != nil {
+		t.Fatal(err)
+	}
+	fails("unknown verdict")(w.ReviewComplete(ctx, id, "", "fine", ""))
+	wi = must(w.ReviewComplete(ctx, id, "", "request_changes", "typo"))
+	if wi.CompletedAttempt != nil || wi.Reviews[0].Verdict != "request_changes" {
+		t.Errorf("request_changes should send the work back: %+v", wi.Reviews)
+	}
+	finish()
+	if _, err := w.Review(ctx, id, "again"); err != nil {
+		t.Fatal(err)
+	}
+	wi = must(w.ReviewComplete(ctx, id, "", "approve", ""))
+	if wi.CompletedAttempt == nil || !wi.Reviews[0].Stale || wi.Reviews[1].Stale {
+		t.Errorf("after approval: completed %v, reviews %+v", wi.CompletedAttempt, wi.Reviews)
+	}
+	fails("already complete")(w.ReviewComplete(ctx, id, wi.Reviews[1].ID, "reject", ""))
+	if wi = must(w.Reopen(ctx, id)); !wi.Reviews[1].Stale {
+		t.Error("reopening should make the approval stale")
 	}
 }

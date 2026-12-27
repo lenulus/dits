@@ -254,6 +254,7 @@ var workShowCmd = &cobra.Command{
 				fmt.Printf("  [%s] %s %s %s%s\n", oc.Decision, oc.SubjectKind, oc.SubjectRef, oc.Reason, evalInfo)
 			}
 		}
+		printDecisions(wi)
 		if len(wi.Comments) > 0 {
 			fmt.Printf("\n--- Comments (%d) ---\n", len(wi.Comments))
 			for _, c := range wi.Comments {

@@ -225,7 +225,25 @@ Proposes a plan for the work item.
 dits work handoff <id> --to <actor-id> --context <text>
 ```
 
-Hands off the work item to another actor.
+Hands off the work item to another actor. `--to` must be their actor ID (see `dits identity show`), because only that actor can answer.
+
+### dits work handoff-accept / handoff-reject
+
+```
+dits work handoff-accept <id> [--handoff-id <id>] [--comment <text>]
+dits work handoff-reject <id> --reason <text> [--handoff-id <id>]
+```
+
+Answers a handoff addressed to you. Accepting doesn't lease the item. The ID can be left out if only one is pending.
+
+### dits work plan-accept / plan-reject
+
+```
+dits work plan-accept <id> [--plan-id <id>] [--comment <text>]
+dits work plan-reject <id> --reason <text> [--plan-id <id>]
+```
+
+Decides a proposed plan. The ID can be left out if only one is pending.
 
 ### dits work review
 
@@ -234,6 +252,14 @@ dits work review <id> --scope <text>
 ```
 
 Requests a review of the work item (human judgment).
+
+### dits work review-complete
+
+```
+dits work review-complete <id> --verdict <approve|request_changes|reject> [--review-id <id>] [--comment <text>]
+```
+
+Records the reviewer's verdict. `request_changes` and `reject` return completed work to the ready queue. A verdict becomes stale when the item is reopened or another attempt completes. The ID can be left out if only one review is pending.
 
 ### dits work eval-request
 

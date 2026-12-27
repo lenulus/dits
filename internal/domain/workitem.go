@@ -65,6 +65,9 @@ type WorkItem struct {
 	Attempts     []ExecutionAttempt
 	Evals        []Eval
 	Outcomes     []Outcome
+	Plans        []Plan
+	Handoffs     []Handoff
+	Reviews      []Review
 
 	EventCount int
 	HeadEvents []EventID
@@ -173,4 +176,54 @@ type Outcome struct {
 	EvalRef     string // optional — eval that informed this decision
 	ActorID     ActorID
 	Timestamp   time.Time
+}
+
+// Decision states shared by plans, handoffs and reviews.
+const (
+	DecisionPending  = "pending"
+	DecisionAccepted = "accepted"
+	DecisionRejected = "rejected"
+)
+
+// Review verdicts.
+const (
+	VerdictApprove        = "approve"
+	VerdictRequestChanges = "request_changes"
+	VerdictReject         = "reject"
+)
+
+// Plan is a proposed plan and the decision on it. It is identified by the
+// event that proposed it.
+type Plan struct {
+	EventID    EventID
+	Summary    string
+	Plan       string
+	ProposedBy ActorID
+	ProposedAt time.Time
+	Status     string // pending, accepted, rejected
+	DecidedBy  ActorID
+	Comment    string // acceptance comment or rejection reason
+}
+
+// Handoff is an offer of the work item to another actor and their answer.
+type Handoff struct {
+	ID       HandoffID
+	From     ActorID
+	To       ActorID
+	Context  string
+	OfferedAt time.Time
+	Status   string // pending, accepted, rejected
+	Comment  string // acceptance comment or rejection reason
+}
+
+// Review is a request for human judgment and the verdict given.
+type Review struct {
+	ID          ReviewID
+	Scope       string
+	RequestedBy ActorID
+	RequestedAt time.Time
+	Verdict     string // empty while pending; approve, request_changes, reject
+	ReviewedBy  ActorID
+	Comment     string
+	Stale       bool // the work was redone or reopened after this verdict
 }
