@@ -96,6 +96,8 @@ dits work reopen <id>
 dits work status <id> <status>
 ```
 
+The status must belong to the workflow of the item's kind, and the workflow must allow the move. See `dits meta workflow show`.
+
 Status is validated against the meta workflow. Available statuses depend on the work item's kind and its associated workflow.
 
 ### dits work label-add / label-remove

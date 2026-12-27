@@ -481,3 +481,82 @@ func TestPlanHandoffReviewDecisions(t *testing.T) {
 		t.Error("reopening should make the approval stale")
 	}
 }
+
+func TestStatusRules(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	create := func(kind string) *domain.WorkItem {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem
+	}
+	wantErr := func(err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected error containing %q, got %v", want, err)
+		}
+	}
+
+	// Each kind starts in, and is limited to, its own workflow's statuses.
+	task, exec := create("task"), create("execution")
+	if task.Status != "open" || exec.Status != "pending" {
+		t.Errorf("initial statuses: task %q, execution %q", task.Status, exec.Status)
+	}
+	_, err := w.SetStatus(ctx, task.ID, "open", "completed")
+	wantErr(err, "not valid for kind")
+	_, err = w.SetStatus(ctx, exec.ID, "pending", "in_progress")
+	wantErr(err, "not valid for kind")
+	if _, err := w.SetStatus(ctx, exec.ID, "pending", "active"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Any kind can be closed, and reopening restores its initial status.
+	if _, err := w.Close(ctx, exec.ID); err != nil {
+		t.Fatal(err)
+	}
+	wi, err := w.Reopen(ctx, exec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wi.Status != "pending" {
+		t.Errorf("reopened execution has status %q", wi.Status)
+	}
+
+	// An execution item from before the rules has status "open". It can move on.
+	legacy := domain.Event{
+		ID: domain.NewEventID(), WorkItemID: domain.NewWorkItemID(), Type: domain.EventWorkCreated,
+		ActorID: w.ActorID(), Timestamp: time.Now().UTC(),
+		Payload: domain.MustMarshalPayload(domain.WorkCreatedPayload{Title: "old", Kind: "execution"}),
+	}
+	if wi, err = w.AppendAndMaterialize(ctx, legacy.WorkItemID, legacy); err != nil || wi.Status != "open" {
+		t.Fatalf("legacy item: %+v, %v", wi, err)
+	}
+
+	// Restrict the workflows: transitions now apply to status changes and close.
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Workflows[0].Transitions = []domain.Transition{{From: "open", To: "in_progress"}, {From: "in_progress", To: "closed"}}
+	meta.Workflows[1].Transitions = []domain.Transition{{From: "pending", To: "active"}}
+	meta.Version++
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.Close(ctx, task.ID)
+	wantErr(err, "does not allow open -> closed")
+	_, err = w.SetStatus(ctx, task.ID, "open", "closed")
+	wantErr(err, "does not allow open -> closed")
+	if _, err := w.SetStatus(ctx, task.ID, "open", "in_progress"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SetStatus(ctx, legacy.WorkItemID, "open", "completed"); err != nil {
+		t.Errorf("legacy item is stuck: %v", err)
+	}
+}

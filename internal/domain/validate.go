@@ -21,6 +21,9 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 		if p.Kind != "" && !meta.HasWorkKind(p.Kind) {
 			return fmt.Errorf("unknown work kind %q", p.Kind)
 		}
+		if p.Status != "" && !meta.HasStatus(p.Status) {
+			return fmt.Errorf("unknown status %q", p.Status)
+		}
 
 	case EventWorkStatusSet:
 		var p StatusSetPayload

@@ -74,6 +74,9 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			wi.Kind = "task"
 		}
 		wi.Status = "open"
+		if p.Status != "" {
+			wi.Status = p.Status
+		}
 		wi.Priority = "medium"
 		wi.CreatedBy = e.ActorID
 		wi.CreatedAt = e.Timestamp
@@ -173,7 +176,16 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkReopened:
+		var p ReopenedPayload
+		if len(e.Payload) > 0 {
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return err
+			}
+		}
 		wi.Status = "open"
+		if p.Status != "" {
+			wi.Status = p.Status
+		}
 		wi.ClosedAt = nil
 		wi.CompletedAttempt = nil
 		staleReviews(wi)

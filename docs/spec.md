@@ -112,7 +112,7 @@ All state changes are recorded as immutable events.
 | `work.created` | `{title, body?, kind, schema_ref?}` | Creates a new work item |
 | `work.title_set` | `{title}` | Updates title |
 | `work.body_set` | `{body}` | Updates body |
-| `work.status_set` | `{from, to}` | Changes status |
+| `work.status_set` | `{from, to}` | Changes status; must be valid for the kind's workflow |
 | `work.priority_set` | `{priority}` | Changes priority |
 | `work.label_added` | `{label_slug}` | Adds a label |
 | `work.label_removed` | `{label_slug}` | Removes a label |
@@ -378,7 +378,9 @@ Three workflows ship by default:
 Events are validated against meta at creation time:
 
 - `work.created`: `kind` must exist in `work_kinds`
-- `work.status_set`: `to` status must exist in a workflow
+- `work.status_set`: `to` status must be in the workflow of the item's kind, and its transitions must allow the move. A workflow without transitions allows any move, as does an item whose current status isn't in its workflow
+- `work.created` / `work.reopened`: items start in the first open-category status of their workflow, carried as `status` in the payload (absent means `open`)
+- `work.closed`: allowed for every kind; if the workflow lists `closed`, its transitions apply
 - `work.label_added`: `label_slug` must exist in `labels`
 - `work.priority_set`: `priority` must exist in `priorities`
 - `work.artifact_added` / `work.evidence_attached`: `artifact_type` must exist (if non-empty)

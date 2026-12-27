@@ -136,6 +136,11 @@ type WorkCreatedPayload struct {
 	Body      string `json:"body,omitempty"`
 	Kind      string `json:"kind"`
 	SchemaRef string `json:"schema_ref,omitempty"`
+	Status string `json:"status,omitempty"` // initial status; empty means "open"
+}
+
+type ReopenedPayload struct {
+	Status string `json:"status,omitempty"` // empty means "open"
 }
 
 type TitleSetPayload struct {

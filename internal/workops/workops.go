@@ -352,6 +352,10 @@ func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, 
 		return nil, err
 	}
 
+	payload := domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}
+	if s := meta.InitialStatus(kind); s != "open" {
+		payload.Status = s
+	}
 	workItemID := domain.NewWorkItemID()
 	now := time.Now().UTC()
 	event := domain.Event{
@@ -361,7 +365,7 @@ func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, 
 		MetaVersion: meta.Version,
 		ActorID:     w.Proj.Config.ActorID,
 		Timestamp:   now,
-		Payload:     domain.MustMarshalPayload(domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}),
+		Payload:     domain.MustMarshalPayload(payload),
 	}
 	if err := domain.ValidateEvent(event, meta); err != nil {
 		return nil, fmt.Errorf("validation: %w", err)
@@ -451,16 +455,50 @@ func (w *WorkOps) Comment(ctx context.Context, id domain.WorkItemID, body string
 	return w.simpleEvent(ctx, id, domain.EventWorkCommented, domain.CommentPayload{Body: body}, false)
 }
 
+// Close ends an item's lifecycle. Any kind can be closed, but if the kind's
+// workflow has a closed status, its transitions apply.
 func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
+		if err := meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus); err != nil {
+			return nil, err
+		}
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
 }
 
+// Reopen returns an item to its kind's initial status, whatever the workflow's
+// transitions say.
 func (w *WorkOps) Reopen(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkReopened, struct{}{}, false)
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkReopened,
+		domain.ReopenedPayload{Status: meta.InitialStatus(wi.Kind)}, false)
 }
 
 func (w *WorkOps) SetStatus(ctx context.Context, id domain.WorkItemID, from, to string) (*domain.WorkItem, error) {
+	wi, meta, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := meta.ValidateStatusChange(wi.Kind, wi.Status, to); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkStatusSet, domain.StatusSetPayload{From: from, To: to}, true)
+}
+
+func (w *WorkOps) itemAndMeta(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, *domain.MetaConfig, error) {
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta, err := w.LoadMeta(ctx)
+	return wi, meta, err
 }
 
 func (w *WorkOps) AddLabel(ctx context.Context, id domain.WorkItemID, slug string) (*domain.WorkItem, error) {
