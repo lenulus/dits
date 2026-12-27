@@ -15,6 +15,7 @@ import (
 	"github.com/lenulus/pf/internal/logging"
 	"github.com/lenulus/pf/internal/server"
 	"github.com/lenulus/pf/internal/store/sqlite"
+	dsync "github.com/lenulus/pf/internal/sync"
 )
 
 func main() {
@@ -30,6 +31,13 @@ func main() {
 	if *projectKey == "" {
 		fmt.Fprintln(os.Stderr, "error: --project is required")
 		os.Exit(1)
+	}
+
+	switch *signatureMode {
+	case dsync.SignatureModeWarn, dsync.SignatureModeReject, dsync.SignatureModeIgnore:
+	default:
+		fmt.Fprintf(os.Stderr, "error: unknown --signature-mode %q: use warn, reject or ignore\n", *signatureMode)
+		os.Exit(2)
 	}
 
 	level, err := logging.Parse(*logLevel)

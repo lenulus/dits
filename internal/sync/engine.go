@@ -2,9 +2,8 @@ package sync
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -17,7 +16,7 @@ import (
 // SignatureMode controls how the engine handles event signatures during sync.
 const (
 	SignatureModeWarn   = "warn"   // log warnings, accept events (default)
-	SignatureModeReject = "reject" // reject events with invalid or missing signatures
+	SignatureModeReject = "reject" // reject events whose signature is missing or can't be verified
 	SignatureModeIgnore = "ignore" // skip signature verification entirely
 )
 
@@ -45,7 +44,10 @@ func (e *Engine) SetSignatureMode(mode string) {
 func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse, error) {
 	// 0. Register actor if public key provided.
 	if req.ActorID != "" && req.PublicKey != "" {
-		if err := e.db.RegisterActor(ctx, req.ActorID, req.PublicKey, req.NodeID); err != nil {
+		if err := e.registerActor(ctx, req); err != nil {
+			if e.signatureMode == SignatureModeReject {
+				return nil, fmt.Errorf("registering actor: %w", err)
+			}
 			e.logger.Warn("failed to register actor", "actor_id", req.ActorID, "error", err)
 		}
 	}
@@ -333,49 +335,86 @@ func (e *Engine) rematerialize(ctx context.Context, workItemID domain.WorkItemID
 	return e.db.UpsertWorkItem(ctx, wi)
 }
 
-// verifyEventSignatures checks signatures based on engine's signature mode.
-// In reject mode, returns an error on invalid/missing signatures.
-// In warn mode, logs warnings but returns nil.
+// registerActor records the key an actor signs with. The first key registered
+// for an actor stays: accepting another would let anyone who knows an actor ID
+// sign as that actor. The exception is a registered key that the actor ID wasn't
+// derived from, which gives way to the one it was, so that nobody can lock an
+// actor out by registering first.
+func (e *Engine) registerActor(ctx context.Context, req SyncRequest) error {
+	registered, err := e.db.GetActorPublicKey(ctx, req.ActorID)
+	if err != nil {
+		return err
+	}
+	genuine := keyMatchesActor(req.PublicKey, req.ActorID)
+	switch {
+	case registered == req.PublicKey:
+	case registered == "":
+		if !genuine && e.signatureMode == SignatureModeReject {
+			return fmt.Errorf("public key does not belong to actor %s", req.ActorID)
+		}
+	case genuine && !keyMatchesActor(registered, req.ActorID):
+		e.logger.Warn("replacing a registered key that did not belong to the actor", "actor_id", req.ActorID)
+	default:
+		return fmt.Errorf("actor %s is already registered with a different public key", req.ActorID)
+	}
+	return e.db.RegisterActor(ctx, req.ActorID, req.PublicKey, req.NodeID)
+}
+
+func keyMatchesActor(publicKey string, actorID domain.ActorID) bool {
+	key, err := crypto.ParsePublicKey(publicKey)
+	return err == nil && crypto.ActorIDForKey(key) == actorID
+}
+
+// verifyEventSignatures checks each event against its actor's registered key.
+// In reject mode, the first event that can't be verified fails the sync, whatever
+// the reason. In warn mode, problems are only logged.
 func (e *Engine) verifyEventSignatures(ctx context.Context, events []domain.Event) error {
-	reject := e.signatureMode == SignatureModeReject
-
-	for _, evt := range events {
-		if len(evt.Signature) == 0 {
-			if reject {
-				return fmt.Errorf("event %s has no signature (reject mode)", evt.ID)
-			}
-			e.logger.Debug("event has no signature", "event_id", evt.ID, "actor_id", evt.ActorID)
-			continue
-		}
-
-		pubKeyHex, err := e.db.GetActorPublicKey(ctx, evt.ActorID)
-		if err != nil || pubKeyHex == "" {
-			e.logger.Debug("no public key for actor, skipping verification", "actor_id", evt.ActorID)
-			continue
-		}
-
-		pubKeyBytes, err := hex.DecodeString(pubKeyHex)
-		if err != nil {
-			e.logger.Warn("invalid public key for actor", "actor_id", evt.ActorID, "error", err)
-			continue
-		}
-
-		valid, err := crypto.VerifyEvent(&evt, ed25519.PublicKey(pubKeyBytes))
-		if err != nil {
-			if reject {
-				return fmt.Errorf("signature verification failed for event %s: %w", evt.ID, err)
-			}
-			e.logger.Warn("signature verification error", "event_id", evt.ID, "error", err)
-			continue
-		}
-		if !valid {
-			if reject {
-				return fmt.Errorf("invalid signature on event %s from actor %s (reject mode)", evt.ID, evt.ActorID)
-			}
-			e.logger.Warn("INVALID SIGNATURE", "event_id", evt.ID, "actor_id", evt.ActorID)
-		} else {
+	for i := range events {
+		evt := &events[i]
+		err := e.verifyEventSignature(ctx, evt)
+		if err == nil {
 			e.logger.Debug("signature verified", "event_id", evt.ID)
+			continue
 		}
+		if e.signatureMode == SignatureModeReject {
+			return fmt.Errorf("rejected event %s from actor %s: %w", evt.ID, evt.ActorID, err)
+		}
+		// Unsigned events and unknown actors are normal in warn mode.
+		level := slog.LevelWarn
+		if errors.Is(err, errUnsigned) || errors.Is(err, errUnknownActor) {
+			level = slog.LevelDebug
+		}
+		e.logger.Log(ctx, level, "signature not verified", "event_id", evt.ID, "actor_id", evt.ActorID, "error", err)
+	}
+	return nil
+}
+
+var (
+	errUnsigned     = errors.New("no signature")
+	errUnknownActor = errors.New("no public key registered; the actor must sync with this server first")
+)
+
+func (e *Engine) verifyEventSignature(ctx context.Context, evt *domain.Event) error {
+	if len(evt.Signature) == 0 {
+		return errUnsigned
+	}
+	registered, err := e.db.GetActorPublicKey(ctx, evt.ActorID)
+	if err != nil {
+		return fmt.Errorf("looking up public key: %w", err)
+	}
+	if registered == "" {
+		return errUnknownActor
+	}
+	key, err := crypto.ParsePublicKey(registered)
+	if err != nil {
+		return err
+	}
+	valid, err := crypto.VerifyEvent(evt, key)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("invalid signature")
 	}
 	return nil
 }

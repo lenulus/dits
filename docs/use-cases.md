@@ -365,7 +365,8 @@ dits identity show
 # Node ID:    node_01KNFY...
 
 # Every event is signed with your Ed25519 key
-# Server verifies signatures in warn mode (logs but doesn't reject)
+# By default the server only logs bad signatures. To refuse them:
+dits-server --project PROJ --signature-mode reject
 ```
 
 ---

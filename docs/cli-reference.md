@@ -389,5 +389,6 @@ dits-server [flags]
 | `--db` | `dits-server.db` | SQLite database path |
 | `--blobs` | `./blobs` | Blob storage directory |
 | `--project` | (required) | Project key |
+| `--signature-mode` | `warn` | `warn` logs events whose signature can't be verified, `reject` refuses them, `ignore` doesn't check |
 
 Graceful shutdown on SIGINT/SIGTERM with 10-second drain timeout.

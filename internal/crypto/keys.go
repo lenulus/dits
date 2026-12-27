@@ -26,14 +26,30 @@ func GenerateIdentity() (*Identity, error) {
 		return nil, fmt.Errorf("generating keypair: %w", err)
 	}
 
-	// ActorID derived from first 16 bytes of public key hex.
-	actorID := domain.ActorID("actor_" + hex.EncodeToString(pub[:8]))
+	actorID := ActorIDForKey(pub)
 
 	return &Identity{
 		ActorID:    actorID,
 		PublicKey:  hex.EncodeToString(pub),
 		PrivateKey: hex.EncodeToString(priv),
 	}, nil
+}
+
+// ActorIDForKey derives an actor ID from the first 8 bytes of a public key.
+func ActorIDForKey(pub ed25519.PublicKey) domain.ActorID {
+	return domain.ActorID("actor_" + hex.EncodeToString(pub[:8]))
+}
+
+// ParsePublicKey decodes a hex-encoded Ed25519 public key.
+func ParsePublicKey(s string) (ed25519.PublicKey, error) {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		return nil, fmt.Errorf("invalid public key: %w", err)
+	}
+	if len(b) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid public key: %d bytes, want %d", len(b), ed25519.PublicKeySize)
+	}
+	return ed25519.PublicKey(b), nil
 }
 
 // PrivKey returns the decoded private key.

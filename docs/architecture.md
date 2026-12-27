@@ -241,7 +241,7 @@ Every event is signed before storage. The signature covers canonical JSON of the
 
 ### Verification
 
-The server verifies signatures in **warn mode**: invalid signatures are logged but events are not rejected.
+By default the server verifies signatures in **warn mode**: invalid signatures are logged but events are not rejected. In **reject mode** it refuses events it can't verify, including those from actors it doesn't know.
 
 ## Private Overlay
 

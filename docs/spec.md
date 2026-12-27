@@ -428,7 +428,7 @@ POST /api/v1/sync
 
 **Server (HandleSync):**
 1. Register actor (store public key)
-2. Verify signatures (warn mode)
+2. Verify signatures (see 10.3)
 3. Ingest client events (`INSERT OR IGNORE`)
 4. Accept client meta if version > server version
 5. Rematerialize affected work items
@@ -492,11 +492,17 @@ Signature covers canonical JSON of the event: all fields except `signature`, sor
 
 ### 10.3 Verification
 
-Server verifies in **warn mode**: invalid signatures are logged but events are not rejected.
+Set by the server's `--signature-mode`:
+
+- **warn** (default): signatures that can't be verified are logged; events are accepted.
+- **reject**: a push fails as a whole if any event is unsigned, has an invalid signature, or comes from an actor whose key isn't registered. An actor registers by syncing once, so when moving a project to a new server, every actor must try a sync before events by all of them are accepted.
+- **ignore**: signatures aren't checked.
 
 ### 10.4 Actor Registry
 
 Clients send `actor_id` and `public_key` in sync requests. Server stores in `actors` table.
+
+The first key registered for an actor can't be replaced. The one exception: a key that the actor ID wasn't derived from gives way to the key it was derived from. In reject mode only the latter can be registered, and a sync that presents another key fails.
 
 ---
 
