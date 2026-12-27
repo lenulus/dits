@@ -17,8 +17,8 @@ Follow the `dits-work-loop` skill exactly:
 4. Checkpoint at meaningful boundaries — every passing test, every
    completed sub-task. The checkpoint message is the only thing a
    resuming agent will see, so be concrete.
-   Renew the lease with `dits_work_lease_renew` as you go, and before
-   any long step.
+   Checkpoints also renew your lease. Before any step longer than a few
+   minutes, extend it with `dits_work_lease_renew`.
 5. Attach every relevant file you produce via `dits_work_attach`.
 6. On success, `dits_work_complete` with a one-paragraph summary. On
    retryable failure, `dits_work_fail retryable=true` and consider

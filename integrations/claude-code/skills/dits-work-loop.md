@@ -23,9 +23,10 @@ work item to completion. Every step maps to a single MCP tool call.
    `dits_work_checkpoint id=<ID> summary="..." progress=0.25` (or
    whatever fraction). Checkpoints are what a resuming agent reads to
    pick up where you left off.
-   Leases are short (5 minutes by default). Keep yours alive with
-   `dits_work_lease_renew id=<ID>`, and before a long build or test run
-   pass `duration_secs` to cover it. If the lease has expired, lease the
+   Leases are short (5 minutes by default). Checkpoints renew yours. If
+   you won't checkpoint for a while, such as during a long build or test
+   run, first call `dits_work_lease_renew id=<ID>` with a
+   `duration_secs` that covers it. If the lease has expired, lease the
    item again; if someone else now holds it, stop working on it.
 5. **Attach artifacts.** Any file you produce (logs, diffs, reports)
    should go through `dits_work_attach id=<ID> path=<local-path>`.

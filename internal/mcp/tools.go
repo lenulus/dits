@@ -406,7 +406,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_checkpoint",
-		mcp.WithDescription("Record progress on the current attempt."),
+		mcp.WithDescription("Record progress on the current attempt and renew your lease. Check LeaseExpiresAt in the result: the kind's policy may limit renewals."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary", mcp.Required()),
 		mcp.WithNumber("progress", mcp.DefaultNumber(0)),

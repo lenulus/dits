@@ -795,6 +795,9 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 		domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
 }
 
+// Checkpoint records progress and renews the lease, so that work which keeps
+// checkpointing keeps its lease. The checkpoint stands even if the lease can't
+// be renewed.
 func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary string, progress float64) (*domain.WorkItem, error) {
 	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
 	if err != nil {
@@ -803,8 +806,26 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 	if wi == nil || wi.CurrentAttempt == nil {
 		return nil, fmt.Errorf("no active attempt")
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
+	wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
 		domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)
+	if err != nil {
+		return nil, err
+	}
+
+	// Where renewals are limited, frequent checkpoints must not use them all up
+	// at once: wait until half the default duration has passed.
+	policy := w.leasePolicy(ctx, wi.Kind)
+	if policy.MaxRenewals > 0 && wi.LeaseExpiresAt != nil &&
+		time.Until(*wi.LeaseExpiresAt) > time.Duration(policy.DefaultDurationSec)*time.Second/2 {
+		return wi, nil
+	}
+	renewed, err := w.LeaseRenew(ctx, id, 0)
+	if err != nil {
+		w.Logger().WarnContext(ctx, "checkpoint did not renew the lease",
+			slog.String("work_item_id", string(id)), slog.Any("err", err))
+		return wi, nil
+	}
+	return renewed.WorkItem, nil
 }
 
 func (w *WorkOps) Block(ctx context.Context, id domain.WorkItemID, reason string) (*domain.WorkItem, error) {

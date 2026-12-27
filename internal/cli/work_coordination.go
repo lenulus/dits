@@ -179,10 +179,14 @@ var workCheckpointCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Checkpoint(ctx, wi.ID, summary, progress); err != nil {
+		updated, err := w.Checkpoint(ctx, wi.ID, summary, progress)
+		if err != nil {
 			return err
 		}
 		fmt.Printf("Checkpoint [%.0f%%] %s on %s\n", progress*100, summary, workItemDisplayID(wi))
+		if updated.LeaseExpiresAt != nil {
+			fmt.Printf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
+		}
 		return nil
 	},
 }

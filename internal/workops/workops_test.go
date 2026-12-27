@@ -560,3 +560,68 @@ func TestStatusRules(t *testing.T) {
 		t.Errorf("legacy item is stuck: %v", err)
 	}
 }
+
+func TestCheckpointRenewsLease(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	// Execution allows two renewals, issue any number. Raising the default
+	// duration makes the time left on an existing lease look short.
+	setDefault := func(sec int) {
+		t.Helper()
+		meta, err := w.LoadMeta(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta.LeasePolicies = []domain.LeasePolicy{
+			{WorkKindSlug: "execution", DefaultDurationSec: sec, MaxDurationSec: 9999, MaxRenewals: 2},
+			{WorkKindSlug: "issue", DefaultDurationSec: sec, MaxDurationSec: 9999},
+		}
+		meta.Version++
+		if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDefault(100)
+
+	start := func(kind string) domain.WorkItemID {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "x", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Lease(ctx, res.WorkItem.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Start(ctx, res.WorkItem.ID); err != nil {
+			t.Fatal(err)
+		}
+		return res.WorkItem.ID
+	}
+	checkpoint := func(id domain.WorkItemID, wantGeneration uint64) *domain.WorkItem {
+		t.Helper()
+		wi, err := w.Checkpoint(ctx, id, "progress", 0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wi.LeaseGeneration != wantGeneration {
+			t.Fatalf("lease generation %d, want %d", wi.LeaseGeneration, wantGeneration)
+		}
+		return wi
+	}
+	unlimited := start("issue")
+	checkpoint(unlimited, 2)
+	checkpoint(unlimited, 3)
+
+	limited := start("execution")
+	checkpoint(limited, 1) // plenty of time left: saves the renewal
+	setDefault(300)
+	if wi := checkpoint(limited, 2); time.Until(*wi.LeaseExpiresAt) < 290*time.Second {
+		t.Errorf("lease not extended: expires %s", wi.LeaseExpiresAt)
+	}
+	setDefault(900)
+	checkpoint(limited, 3)
+	setDefault(2700)
+	if wi := checkpoint(limited, 3); len(wi.Checkpoints) != 4 {
+		t.Errorf("checkpoint lost when no renewals remain: %d", len(wi.Checkpoints))
+	}
+}

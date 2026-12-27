@@ -190,6 +190,8 @@ dits work checkpoint <id> --summary <text> [--progress <float>]
 
 Records a checkpoint on the current attempt. Progress is 0.0 - 1.0.
 
+Also renews your lease for the default duration and prints when it expires. If the kind's policy sets `max_renewals`, this happens only once less than half the default duration is left. When no renewals remain, the checkpoint is still recorded.
+
 ### dits work block / unblock
 
 ```

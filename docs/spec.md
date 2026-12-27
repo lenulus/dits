@@ -309,6 +309,7 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Leases have expiration time and generation counter
 - Can be renewed (extends expiration) or released (explicit relinquish)
 - Renewals follow the kind's lease policy, checked by the client at creation time: `max_duration_sec` caps each renewal, `max_renewals` caps the number per lease
+- Clients renew the lease when they checkpoint, for the default duration. For kinds with `max_renewals`, they do so only once less than half that duration is left
 - A renewal or release of a lease that a concurrent lease has superseded is ignored
 - Generation is monotonically increasing per work item
 
