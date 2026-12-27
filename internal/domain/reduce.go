@@ -194,10 +194,12 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		wi.LeaseHolder = nil
-		wi.LeaseExpiresAt = nil
-		wi.LeaseID = nil
-		wi.LeaseGeneration = 0
+		if holdsLease(wi, e.ActorID, p.LeaseID) {
+			wi.LeaseHolder = nil
+			wi.LeaseExpiresAt = nil
+			wi.LeaseID = nil
+			wi.LeaseGeneration = 0
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkLeaseRenewed:
@@ -205,10 +207,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		// A concurrent lease may have superseded the one being renewed. The
-		// renewal must not touch the winner's expiry.
-		if wi.LeaseHolder != nil && *wi.LeaseHolder == e.ActorID &&
-			(p.LeaseID == "" || wi.LeaseID == nil || p.LeaseID == *wi.LeaseID) {
+		if holdsLease(wi, e.ActorID, p.LeaseID) {
 			wi.LeaseExpiresAt = &p.LeaseExpiresAt
 			wi.LeaseGeneration = p.Generation
 		}
@@ -582,6 +581,15 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 }
 
 // --- Operational Lineage ---
+
+// holdsLease reports whether a renewal or release by actor applies to the
+// current lease. It doesn't if a concurrent lease superseded the one the actor
+// held: the loser must not be able to change the winner's lease. leaseID may be
+// empty, as in releases from older clients.
+func holdsLease(wi *WorkItem, actor ActorID, leaseID LeaseID) bool {
+	return wi.LeaseHolder != nil && *wi.LeaseHolder == actor &&
+		(leaseID == "" || wi.LeaseID == nil || leaseID == *wi.LeaseID)
+}
 
 // rejectCompletion sends completed work back for rework after a negative
 // verdict or a discard. A judgment on some other attempt has no effect. One on

@@ -701,7 +701,11 @@ func (w *WorkOps) LeaseReleaseDetailed(ctx context.Context, id domain.WorkItemID
 		}
 	}
 
-	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, domain.LeaseReleasedPayload{Reason: reason}, false)
+	payload := domain.LeaseReleasedPayload{Reason: reason}
+	if wi.LeaseID != nil {
+		payload.LeaseID = *wi.LeaseID
+	}
+	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, payload, false)
 	if err != nil {
 		return nil, err
 	}

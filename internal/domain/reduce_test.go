@@ -1029,3 +1029,50 @@ func TestReduce_RenewalOfSupersededLeaseIgnored(t *testing.T) {
 	assert.Equal(t, winnerExpiry, *wi.LeaseExpiresAt)
 	assert.Equal(t, uint64(1), wi.LeaseGeneration)
 }
+
+// Two actors lease offline and b's lease wins. Only a release of b's lease by
+// b may clear it.
+func TestReduce_ReleaseOfSupersededLeaseIgnored(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	lease := func(id EventID, actor ActorID, leaseID LeaseID, min int) Event {
+		return Event{ID: id, WorkItemID: "wrk_1", Type: EventWorkLeased, ActorID: actor,
+			Timestamp: t0.Add(time.Duration(min) * time.Minute), ParentEventIDs: []EventID{"evt_1"},
+			Payload: MustMarshalPayload(LeasedPayload{LeaseID: leaseID, LeaseExpiresAt: t0.Add(time.Hour), Generation: 1})}
+	}
+	cases := []struct {
+		name    string
+		actor   ActorID
+		leaseID LeaseID
+		parent  EventID
+		held    bool
+	}{
+		{"loser, with lease ID", "a", "lea_a", "evt_2", true},
+		{"loser, older event without lease ID", "a", "", "evt_2", true},
+		{"winner, stale lease ID", "b", "lea_old", "evt_3", true},
+		{"winner, with lease ID", "b", "lea_b", "evt_3", false},
+		{"winner, older event without lease ID", "b", "", "evt_3", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wi, err := Reduce(CausalOrder([]Event{
+				{ID: "evt_1", WorkItemID: "wrk_1", Type: EventWorkCreated, ActorID: "a", Timestamp: t0,
+					Payload: MustMarshalPayload(WorkCreatedPayload{Title: "t", Kind: "task"})},
+				lease("evt_2", "a", "lea_a", 1),
+				lease("evt_3", "b", "lea_b", 2),
+				{ID: "evt_4", WorkItemID: "wrk_1", Type: EventWorkLeaseReleased, ActorID: tc.actor,
+					Timestamp: t0.Add(3 * time.Minute), ParentEventIDs: []EventID{tc.parent},
+					Payload: MustMarshalPayload(LeaseReleasedPayload{LeaseID: tc.leaseID})},
+			}))
+			require.NoError(t, err)
+			if !tc.held {
+				assert.Nil(t, wi.LeaseHolder)
+				assert.True(t, IsReady(wi, openStatuses))
+				return
+			}
+			require.NotNil(t, wi.LeaseHolder, "winner's lease was cleared")
+			assert.Equal(t, ActorID("b"), *wi.LeaseHolder)
+			assert.Equal(t, LeaseID("lea_b"), *wi.LeaseID)
+			assert.False(t, IsReady(wi, openStatuses))
+		})
+	}
+}
