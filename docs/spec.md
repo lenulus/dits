@@ -219,7 +219,7 @@ Protocol invariants enforced at event creation time:
 |-------|----------------------|
 | `work.leased` | No active lease on the work item |
 | `work.lease_released` | Active lease exists; actor is lease holder |
-| `work.lease_renewed` | Active lease exists; actor is lease holder |
+| `work.lease_renewed` | Active lease exists; actor is lease holder; lease ID matches; generation increases |
 | `work.execution_started` | Active lease exists; actor is lease holder; no running authoritative attempt |
 | `work.execution_completed/failed/abandoned` | Active attempt exists; attempt is running; actor is lease holder |
 | `work.checkpointed` | Active attempt exists; actor is lease holder |
@@ -305,6 +305,8 @@ These are often the same actor, but not always. An orchestration agent may emit 
 - Leasing with an active non-expired lease fails
 - Leases have expiration time and generation counter
 - Can be renewed (extends expiration) or released (explicit relinquish)
+- Renewals follow the kind's lease policy, checked by the client at creation time: `max_duration_sec` caps each renewal, `max_renewals` caps the number per lease
+- A renewal of a lease that a concurrent lease has superseded is ignored
 - Generation is monotonically increasing per work item
 
 ### 6.2 Execution Attempts

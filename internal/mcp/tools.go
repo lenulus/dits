@@ -55,7 +55,7 @@ func redactedArgs(args map[string]any) map[string]any {
 		"eval_id": true, "eval_ref": true, "type": true, "title": true,
 		"server": true, "claimed_by": true, "blocked": true,
 		"include_closed": true, "ready": true, "retryable": true,
-		"progress": true, "confidence": true,
+		"progress": true, "confidence": true, "duration_secs": true,
 	}
 	out := make(map[string]any, len(allow))
 	for k, v := range args {
@@ -351,6 +351,22 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			return errR, nil
 		}
 		res, err := w.Lease(ctx, id)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(res)
+	}))
+
+	s.AddTool(mcp.NewTool("dits_work_lease_renew",
+		mcp.WithDescription("Extend your active lease. Call before it expires, and before any step that may outlast it. Never shortens a lease."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithNumber("duration_secs", mcp.Description("Seconds from now until expiry. Defaults to the kind's lease policy; capped by its maximum.")),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, errR, _ := resolveID(ctx, w, req)
+		if errR != nil {
+			return errR, nil
+		}
+		res, err := w.LeaseRenew(ctx, id, req.GetInt("duration_secs", 0))
 		if err != nil {
 			return errResult(err)
 		}

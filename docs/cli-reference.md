@@ -142,6 +142,14 @@ dits work lease <id>
 
 Leases a work item. Duration determined by meta lease policy for the work kind (default 300s). Fails if already leased.
 
+### dits work lease-renew
+
+```
+dits work lease-renew <id> [--duration <30m>]
+```
+
+Extends your active lease to `--duration` from now (default: the kind's lease policy, 300s). Never shortens a lease. Fails if the lease has expired or belongs to another actor, or if it would exceed the policy's `max_duration_sec` (per renewal) or `max_renewals`. Kinds without a policy allow up to 3600s per renewal and any number of renewals.
+
 ### dits work lease-release
 
 ```

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/store"
@@ -259,5 +260,130 @@ func TestBlockUnblock(t *testing.T) {
 	}
 	if wi.Blocked {
 		t.Fatalf("expected work item to be unblocked")
+	}
+}
+
+func TestLeaseRenew(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	created, err := w.CreateWorkItem(ctx, "execution", "long job", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+
+	wantErr := func(res *workops.LeaseResult, err error, substr string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), substr) {
+			t.Fatalf("expected error containing %q, got %v (result %+v)", substr, err, res)
+		}
+	}
+
+	res, err := w.LeaseRenew(ctx, id, 0)
+	wantErr(res, err, "no active lease")
+
+	leased, err := w.Lease(ctx, id)
+	if err != nil {
+		t.Fatalf("lease: %v", err)
+	}
+
+	// The execution policy allows at most 3600s per renewal.
+	res, err = w.LeaseRenew(ctx, id, 3601)
+	wantErr(res, err, "exceeds")
+	res, err = w.LeaseRenew(ctx, id, -1)
+	wantErr(res, err, "positive")
+
+	res, err = w.LeaseRenew(ctx, id, 1800)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if res.LeaseID != leased.LeaseID {
+		t.Errorf("renewal changed the lease ID: %s -> %s", leased.LeaseID, res.LeaseID)
+	}
+	if left := time.Until(res.LeaseExpiresAt); left < 29*time.Minute || left > 30*time.Minute {
+		t.Errorf("expected about 30m left, got %s", left)
+	}
+	stored, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !stored.LeaseExpiresAt.Equal(res.LeaseExpiresAt) || stored.LeaseGeneration != 2 {
+		t.Errorf("renewal not stored: expires %v, generation %d", stored.LeaseExpiresAt, stored.LeaseGeneration)
+	}
+
+	// A shorter renewal neither shortens the lease nor uses one up.
+	short, err := w.LeaseRenew(ctx, id, 0)
+	if err != nil {
+		t.Fatalf("short renew: %v", err)
+	}
+	if !short.LeaseExpiresAt.Equal(res.LeaseExpiresAt) || short.WorkItem.LeaseGeneration != 2 {
+		t.Errorf("shorter renewal changed the lease: %+v", short)
+	}
+
+	// The policy allows 10 renewals; one is used.
+	for i := 2; i <= 10; i++ {
+		if _, err := w.LeaseRenew(ctx, id, 1800+i); err != nil {
+			t.Fatalf("renewal %d: %v", i, err)
+		}
+	}
+	res, err = w.LeaseRenew(ctx, id, 3600)
+	wantErr(res, err, "maximum")
+
+	// Another actor cannot renew it.
+	me := w.Proj.Config.ActorID
+	w.Proj.Config.ActorID = "actor_other"
+	res, err = w.LeaseRenew(ctx, id, 3600)
+	wantErr(res, err, "held by")
+	w.Proj.Config.ActorID = me
+
+	// A fresh lease starts a new allowance.
+	if _, err := w.LeaseRelease(ctx, id, ""); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("re-lease: %v", err)
+	}
+	if _, err := w.LeaseRenew(ctx, id, 600); err != nil {
+		t.Fatalf("renew after re-lease: %v", err)
+	}
+}
+
+// An expired lease can't be renewed, but its former holder can lease again and
+// carry on with the same attempt.
+func TestLeaseRenew_Expired(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	meta.LeasePolicies[0].DefaultDurationSec = 1
+	meta.Version++
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatalf("save meta: %v", err)
+	}
+	created, err := w.CreateWorkItem(ctx, "execution", "x", "", nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.WorkItem.ID
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("lease: %v", err)
+	}
+	if _, err := w.Start(ctx, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := w.LeaseRenew(ctx, id, 60); err == nil || !strings.Contains(err.Error(), "no active lease") {
+		t.Fatalf("expected expired-lease error, got %v", err)
+	}
+	if _, err := w.Lease(ctx, id); err != nil {
+		t.Fatalf("re-lease: %v", err)
+	}
+	if _, err := w.LeaseRenew(ctx, id, 60); err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if _, err := w.Complete(ctx, id, "done"); err != nil {
+		t.Fatalf("complete: %v", err)
 	}
 }

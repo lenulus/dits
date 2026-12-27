@@ -82,6 +82,9 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 		}
 		var p LeaseRenewedPayload
 		if err := json.Unmarshal(e.Payload, &p); err == nil {
+			if p.LeaseID != "" && wi.LeaseID != nil && p.LeaseID != *wi.LeaseID {
+				return fmt.Errorf("cannot renew lease: lease ID %s does not match active lease %s", p.LeaseID, *wi.LeaseID)
+			}
 			if p.Generation <= wi.LeaseGeneration {
 				return fmt.Errorf("cannot renew lease: generation %d is not greater than current %d", p.Generation, wi.LeaseGeneration)
 			}

@@ -205,8 +205,13 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		wi.LeaseExpiresAt = &p.LeaseExpiresAt
-		wi.LeaseGeneration = p.Generation
+		// A concurrent lease may have superseded the one being renewed. The
+		// renewal must not touch the winner's expiry.
+		if wi.LeaseHolder != nil && *wi.LeaseHolder == e.ActorID &&
+			(p.LeaseID == "" || wi.LeaseID == nil || p.LeaseID == *wi.LeaseID) {
+			wi.LeaseExpiresAt = &p.LeaseExpiresAt
+			wi.LeaseGeneration = p.Generation
+		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkExecutionStarted:

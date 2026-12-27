@@ -233,6 +233,11 @@ func eventPayloadAttrs(e domain.Event) []slog.Attr {
 		if json.Unmarshal(e.Payload, &p) == nil {
 			out = append(out, slog.String("lease_id", string(p.LeaseID)))
 		}
+	case domain.EventWorkLeaseRenewed:
+		var p domain.LeaseRenewedPayload
+		if json.Unmarshal(e.Payload, &p) == nil {
+			out = append(out, slog.String("lease_id", string(p.LeaseID)))
+		}
 	case domain.EventWorkExecutionStarted:
 		var p domain.ExecutionStartedPayload
 		if json.Unmarshal(e.Payload, &p) == nil {
@@ -565,13 +570,7 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 	if wi.LeaseHolder != nil {
 		return nil, fmt.Errorf("work item is already leased by %s", *wi.LeaseHolder)
 	}
-	durationSec := 300
-	meta, _ := w.LoadMeta(ctx)
-	if meta != nil {
-		if p := meta.GetLeasePolicy(wi.Kind); p != nil {
-			durationSec = p.DefaultDurationSec
-		}
-	}
+	durationSec := w.leasePolicy(ctx, wi.Kind).DefaultDurationSec
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(durationSec) * time.Second)
 	leaseID := domain.NewLeaseID()
@@ -585,6 +584,70 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 		}),
 	}
 	newWI, err := w.AppendAndMaterialize(ctx, id, evt)
+	if err != nil {
+		return nil, err
+	}
+	return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+}
+
+// leasePolicy returns the policy for a work kind, or the fallback for kinds
+// without one. A zero maximum means no limit.
+func (w *WorkOps) leasePolicy(ctx context.Context, kind string) domain.LeasePolicy {
+	if meta, _ := w.LoadMeta(ctx); meta != nil {
+		if p := meta.GetLeasePolicy(kind); p != nil {
+			return *p
+		}
+	}
+	return domain.LeasePolicy{DefaultDurationSec: 300, MaxDurationSec: 3600}
+}
+
+// LeaseRenew extends the caller's active lease to durationSec from now, or by
+// the kind's default duration if durationSec is 0. It never shortens a lease:
+// if the current one already lasts longer, it is returned unchanged.
+func (w *WorkOps) LeaseRenew(ctx context.Context, id domain.WorkItemID, durationSec int) (*LeaseResult, error) {
+	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if wi == nil {
+		return nil, fmt.Errorf("work item not found")
+	}
+	if wi.LeaseHolder == nil || wi.LeaseID == nil || wi.LeaseExpiresAt == nil {
+		return nil, fmt.Errorf("no active lease to renew (never leased, released, or expired); lease the item again")
+	}
+	if *wi.LeaseHolder != w.ActorID() {
+		return nil, fmt.Errorf("cannot renew lease: held by %s", *wi.LeaseHolder)
+	}
+
+	policy := w.leasePolicy(ctx, wi.Kind)
+	if durationSec == 0 {
+		durationSec = policy.DefaultDurationSec
+	}
+	if durationSec < 0 {
+		return nil, fmt.Errorf("lease duration must be positive")
+	}
+	if policy.MaxDurationSec > 0 && durationSec > policy.MaxDurationSec {
+		return nil, fmt.Errorf("lease duration %ds exceeds the %ds maximum for kind %q", durationSec, policy.MaxDurationSec, wi.Kind)
+	}
+
+	expiresAt := time.Now().UTC().Add(time.Duration(durationSec) * time.Second)
+	if !expiresAt.After(*wi.LeaseExpiresAt) {
+		return &LeaseResult{
+			WorkItem: wi, LeaseID: *wi.LeaseID, LeaseExpiresAt: *wi.LeaseExpiresAt,
+			DurationSec: int(time.Until(*wi.LeaseExpiresAt).Seconds()),
+		}, nil
+	}
+
+	// Acquiring a lease is generation 1 and each renewal adds one.
+	if policy.MaxRenewals > 0 && wi.LeaseGeneration > uint64(policy.MaxRenewals) {
+		return nil, fmt.Errorf("lease already renewed %d times, the maximum for kind %q; it expires at %s",
+			policy.MaxRenewals, wi.Kind, wi.LeaseExpiresAt.Format(time.RFC3339))
+	}
+
+	leaseID := *wi.LeaseID
+	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseRenewed, domain.LeaseRenewedPayload{
+		LeaseID: leaseID, LeaseExpiresAt: expiresAt, Generation: wi.LeaseGeneration + 1,
+	}, false)
 	if err != nil {
 		return nil, err
 	}

@@ -1005,3 +1005,27 @@ func TestReduce_OutcomeDiscardDifferentRef(t *testing.T) {
 	require.NotNil(t, wi.RetainedOutcomeRef)
 	assert.Equal(t, "atp_002", *wi.RetainedOutcomeRef)
 }
+
+// A holder's renewal that lands after a concurrent lease won must not change
+// the winner's expiry.
+func TestReduce_RenewalOfSupersededLeaseIgnored(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	winnerExpiry := t0.Add(10 * time.Minute)
+	wi, err := Reduce(CausalOrder([]Event{
+		{ID: "evt_1", WorkItemID: "wrk_1", Type: EventWorkCreated, ActorID: "a", Timestamp: t0,
+			Payload: MustMarshalPayload(WorkCreatedPayload{Title: "t", Kind: "task"})},
+		{ID: "evt_2", WorkItemID: "wrk_1", Type: EventWorkLeased, ActorID: "a", Timestamp: t0.Add(time.Minute),
+			ParentEventIDs: []EventID{"evt_1"},
+			Payload:        MustMarshalPayload(LeasedPayload{LeaseID: "lea_a", LeaseExpiresAt: t0.Add(6 * time.Minute), Generation: 1})},
+		{ID: "evt_3", WorkItemID: "wrk_1", Type: EventWorkLeased, ActorID: "b", Timestamp: t0.Add(2 * time.Minute),
+			ParentEventIDs: []EventID{"evt_1"},
+			Payload:        MustMarshalPayload(LeasedPayload{LeaseID: "lea_b", LeaseExpiresAt: winnerExpiry, Generation: 1})},
+		{ID: "evt_4", WorkItemID: "wrk_1", Type: EventWorkLeaseRenewed, ActorID: "a", Timestamp: t0.Add(3 * time.Minute),
+			ParentEventIDs: []EventID{"evt_2"},
+			Payload:        MustMarshalPayload(LeaseRenewedPayload{LeaseID: "lea_a", LeaseExpiresAt: t0.Add(time.Hour), Generation: 2})},
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, ActorID("b"), *wi.LeaseHolder)
+	assert.Equal(t, winnerExpiry, *wi.LeaseExpiresAt)
+	assert.Equal(t, uint64(1), wi.LeaseGeneration)
+}
