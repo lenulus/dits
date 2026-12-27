@@ -1186,6 +1186,23 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
+	s.AddTool(mcp.NewTool("dits_ack_clear",
+		mcp.WithDescription("Put one side (specifier|builder) of the current commitment, or both, back to pending."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithString("who", mcp.Required(), mcp.Description("specifier | builder | both")),
+		mcp.WithString("reason"),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, errR, _ := resolveID(ctx, w, req)
+		if errR != nil {
+			return errR, nil
+		}
+		wi, err := w.AckClear(ctx, id, req.GetString("who", ""), req.GetString("reason", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(wi)
+	}))
+
 	s.AddTool(mcp.NewTool("dits_ack_amend",
 		mcp.WithDescription("Amend the current commitment. A material amendment (scope_change|timeline_change|"+
 			"target_change) after acceptance auto-clears both sides to pending; clarification never clears."),

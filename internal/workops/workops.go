@@ -743,12 +743,39 @@ func (w *WorkOps) AckFile(ctx context.Context, id domain.WorkItemID, scopeSummar
 // AckAccept records that one side (specifier|builder) stands behind the
 // current commitment.
 func (w *WorkOps) AckAccept(ctx context.Context, id domain.WorkItemID, who, note string) (*domain.WorkItem, error) {
+	if err := w.requireAck(ctx, id); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkAckAccepted, domain.AckSidePayload{Who: who, Note: note}, true)
 }
 
 // AckReject records that one side rejects the current commitment.
 func (w *WorkOps) AckReject(ctx context.Context, id domain.WorkItemID, who, note string) (*domain.WorkItem, error) {
+	if err := w.requireAck(ctx, id); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkAckRejected, domain.AckSidePayload{Who: who, Note: note}, true)
+}
+
+// AckClear puts one side (specifier|builder), or both, back to pending.
+func (w *WorkOps) AckClear(ctx context.Context, id domain.WorkItemID, who, reason string) (*domain.WorkItem, error) {
+	if err := w.requireAck(ctx, id); err != nil {
+		return nil, err
+	}
+	return w.simpleEvent(ctx, id, domain.EventWorkAckCleared, domain.AckClearedPayload{Who: who, Reason: reason}, true)
+}
+
+// requireAck fails if no commitment has been filed. Without one, the reducer
+// ignores the event, so the caller would be told of a change that never happened.
+func (w *WorkOps) requireAck(ctx context.Context, id domain.WorkItemID) error {
+	wi, _, err := w.itemAndMeta(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(wi.Acks) == 0 {
+		return fmt.Errorf("no commitment has been filed yet: file its scope before accepting, rejecting or changing it")
+	}
+	return nil
 }
 
 // AckAmend amends the current commitment. Per the ACK lifecycle: if the
@@ -760,6 +787,9 @@ func (w *WorkOps) AckReject(ctx context.Context, id domain.WorkItemID, who, note
 func (w *WorkOps) AckAmend(ctx context.Context, id domain.WorkItemID, amendmentType string, fields []string, reason string) (*domain.WorkItem, error) {
 	if !domain.IsValidAmendmentType(amendmentType) {
 		return nil, fmt.Errorf("invalid amendment type %q", amendmentType)
+	}
+	if err := w.requireAck(ctx, id); err != nil {
+		return nil, err
 	}
 	wi, err := w.simpleEvent(ctx, id, domain.EventWorkAckAmended, domain.AckAmendedPayload{
 		AmendmentType: amendmentType, Fields: fields, Reason: reason,

@@ -164,3 +164,43 @@ func countType(events []domain.Event, typ domain.EventType) int {
 	}
 	return n
 }
+
+func TestAckClear(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	created, err := w.CreateWorkItem(ctx, "task", "t", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.WorkItem.ID
+
+	// With nothing filed, an answer has nothing to apply to.
+	if _, err := w.AckAccept(ctx, id, domain.AckSideBuilder, ""); err == nil {
+		t.Error("AckAccept succeeded with no commitment filed")
+	}
+	if _, err := w.AckReject(ctx, id, domain.AckSideBuilder, ""); err == nil {
+		t.Error("AckReject succeeded with no commitment filed")
+	}
+	if _, err := w.AckClear(ctx, id, domain.AckSideBuilder, ""); err == nil {
+		t.Error("AckClear succeeded with no commitment filed")
+	}
+
+	if _, err := w.AckFile(ctx, id, "scope", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{domain.AckSideSpecifier, domain.AckSideBuilder} {
+		if _, err := w.AckAccept(ctx, id, who, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wi, err := w.AckClear(ctx, id, domain.AckSideBuilder, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := wi.Acks[0]; a.Builder != domain.AckPending || a.Specifier != domain.AckAccepted {
+		t.Errorf("after clearing the builder: specifier %s, builder %s", a.Specifier, a.Builder)
+	}
+	if _, err := w.AckClear(ctx, id, "nobody", ""); err == nil {
+		t.Error("AckClear accepted an unknown side")
+	}
+}
