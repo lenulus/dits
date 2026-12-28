@@ -153,7 +153,7 @@ curl http://localhost:8484/api/v2/work?q=deploy
 | `label` | Filter by label slug |
 | `claimed_by` | Filter by lease holder (actor ID) |
 | `blocked` | `true` or `false` |
-| `ready` | `true` — open-category status, no lease, not blocked, no running attempt, no completed attempt whose result stands, no non-retryable failure, and nothing unfinished that it depends on, is blocked by or is the parent of. Highest priority first, then oldest |
+| `ready` | `true` — open-category status, no lease, not blocked, no running attempt, no completed attempt whose result stands, no non-retryable failure, and nothing unfinished that it depends on, is blocked by or is the parent of. Highest priority first (an item counts as urgent as the most urgent one it holds up), then those that hold up more, then oldest |
 | `q` | Free-text search on title and body |
 | `limit` | Max results |
 | `offset` | Pagination offset |

@@ -41,7 +41,8 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if !meta.HasLabel(p.LabelSlug) {
-			return unknownSlug("label", p.LabelSlug, meta.Labels, func(l Label) string { return l.Slug })
+			return fmt.Errorf("%w (add one with: dits meta label add --slug %s)",
+				unknownSlug("label", p.LabelSlug, meta.Labels, func(l Label) string { return l.Slug }), p.LabelSlug)
 		}
 
 	case EventWorkPrioritySet:

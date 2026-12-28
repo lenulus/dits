@@ -58,7 +58,7 @@ func resolveWorkItem(ctx context.Context, proj *project.Project, ref string) (*d
 var rootCmd = &cobra.Command{
 	Use:   "dits",
 	Short: "Distributed Issue Tracking System",
-	Long:  "DITS is a local-first, event-sourced distributed issue tracker.",
+	Long:  "DITS tracks work that people and agents share. To find, do or plan work, start with: dits work --help",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		level, err := logging.Parse(flagLogLevel)
 		if err != nil {
@@ -96,6 +96,7 @@ func Execute() {
 	rootCmd.SilenceUsage = true
 	rootCmd.SetFlagErrorFunc(flagError)
 	rootCmd.SetHelpFunc(helpOrUnknown(rootCmd.HelpFunc()))
+	groupWorkCommands()
 	setUpErrors(rootCmd)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, errorText(err))

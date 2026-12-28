@@ -664,7 +664,20 @@ func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.Work
 	if err := checkClose(wi, meta); err != nil {
 		return nil, err
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
+	wi, err = w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
+	if err != nil {
+		return nil, err
+	}
+	return w.releaseOwn(ctx, wi, "item closed")
+}
+
+// releaseOwn gives up this actor's lease once there is nothing left to hold it
+// for.
+func (w *WorkOps) releaseOwn(ctx context.Context, wi *domain.WorkItem, reason string) (*domain.WorkItem, error) {
+	if wi.LeaseHolder == nil || *wi.LeaseHolder != w.ActorID() {
+		return wi, nil
+	}
+	return w.LeaseRelease(ctx, wi.ID, reason)
 }
 
 func checkClose(wi *domain.WorkItem, meta *domain.MetaConfig) error {
@@ -1172,8 +1185,12 @@ func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary st
 	if wi == nil || wi.CurrentAttempt == nil {
 		return nil, fmt.Errorf("no active attempt; start one first")
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
+	wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
 		domain.ExecutionCompletedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary}, false)
+	if err != nil {
+		return nil, err
+	}
+	return w.releaseOwn(ctx, wi, "attempt completed")
 }
 
 func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string, retryable bool) (*domain.WorkItem, error) {

@@ -105,8 +105,8 @@ dits work complete DEMO-1 --summary "All tests green"
 # Or fail it (with retry signal)
 # dits work fail DEMO-1 --error "Timeout on DB connection" --retryable
 
-# Release the lease when done
-dits work lease-release DEMO-1
+# Completing releases the lease. Close the item once the result is accepted.
+dits work close DEMO-1
 ```
 
 ## Eval and Outcome Selection
