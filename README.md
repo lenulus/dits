@@ -73,6 +73,7 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 - [Watching a project](docs/watching.md) — the server's web pages, for people
 - [API Reference](docs/api-reference.md) — server HTTP endpoints
 - [Specification](docs/spec.md) — formal event schema, sync protocol, identity model
+- [Lessons learned](docs/lessons-learned.md) — what building and testing DITS has taught us
 
 ## Project Structure
 
