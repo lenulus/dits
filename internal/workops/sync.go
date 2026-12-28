@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lenulus/pf/internal/blob"
+	"github.com/lenulus/pf/internal/crypto"
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
 	dsync "github.com/lenulus/pf/internal/sync"
@@ -34,6 +36,8 @@ type SyncResult struct {
 	BlobsDownloaded int                 `json:"blobs_downloaded"`
 	// MetaRefused says why the server did not take the project settings here.
 	MetaRefused string `json:"meta_refused,omitempty"`
+	// Unverified counts pulled events whose author could not be confirmed.
+	Unverified int `json:"unverified"`
 }
 
 // Sync runs one push/pull cycle against the configured (or supplied) remote.
@@ -63,7 +67,23 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 		}
 	}
 
-	engine := dsync.NewEngine(proj.DB)
+	engine := dsync.NewEngineWithLogger(proj.DB, w.Logger())
+	if w.AcceptForged {
+		engine.AcceptForged()
+	}
+	// Others need the keys used here to verify what was done here.
+	for _, id := range []*crypto.Identity{proj.Main, proj.Identity} {
+		if id == nil {
+			continue
+		}
+		if key, err := proj.DB.GetActorPublicKey(ctx, id.ActorID); err != nil {
+			return nil, err
+		} else if key == "" {
+			if err := proj.DB.RegisterActor(ctx, id.ActorID, id.PublicKey, proj.Config.NodeID); err != nil {
+				return nil, fmt.Errorf("storing a public key: %w", err)
+			}
+		}
+	}
 	req, err := engine.BuildSyncRequest(ctx, proj.Config.NodeID, proj.Config.ProjectKey, defaultServerNodeID)
 	if err != nil {
 		return nil, fmt.Errorf("building sync request: %w", err)
@@ -90,9 +110,12 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
 	}
-	changes, err := locked(w, ctx, func(ctx context.Context) ([]store.SharedIDChange, error) {
+	applied, err := locked(w, ctx, func(ctx context.Context) (*dsync.Applied, error) {
 		return engine.ApplySyncWithChanges(ctx, resp, defaultServerNodeID)
 	})
+	if errors.Is(err, dsync.ErrForged) {
+		return nil, fmt.Errorf("nothing was taken from the server: %w. Someone may have changed the event or used that name. If you know why, take it anyway with: dits sync --accept-bad-signatures", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("applying sync response: %w", err)
 	}
@@ -103,13 +126,14 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 		Pulled:    len(resp.Events),
 
 		MetaRefused: resp.MetaRefused,
+		Unverified:  applied.Unverified,
 	}
 	for _, e := range resp.Events {
 		if e.WorkItemID != "" && !slices.Contains(result.Received, e.WorkItemID) {
 			result.Received = append(result.Received, e.WorkItemID)
 		}
 	}
-	for _, c := range changes {
+	for _, c := range applied.SharedIDs {
 		if c.Old == "" {
 			result.NewSharedIDs++
 		} else {

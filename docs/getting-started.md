@@ -171,8 +171,10 @@ Note: All commands are under `dits work`.
 Start the server:
 
 ```bash
-dits-server --project DEMO --addr :8484 &   # add --admin <actor ID> to share changes made with dits meta
+dits-server --project DEMO &
 ```
+
+This serves only your machine. For others, add `--addr :8484` and an access token (`--token-file`), and `--admin <actor ID>` for whoever may share changes made with `dits meta`.
 
 From the client:
 

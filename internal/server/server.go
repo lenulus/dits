@@ -37,7 +37,7 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 	s := &Server{
 		db:     db,
 		blobs:  blobs,
-		engine: dsync.NewEngine(db),
+		engine: dsync.NewEngineWithLogger(db, logger),
 		logger: logger,
 	}
 
@@ -106,25 +106,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
-func (s *Server) ListenAndServe(addr string) error {
-	s.logger.Info("server starting", "addr", addr)
-	return http.ListenAndServe(addr, s)
+// HTTPServer returns a server for an address that drops clients which send or
+// read too slowly. Its longest times are for files, on a slow connection.
+func (s *Server) HTTPServer(addr string) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           s,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
+}
+
+// The most that a JSON request can hold. A sync can carry a project's history.
+const (
+	maxSyncBytes  = 64 << 20
+	maxOtherBytes = 4 << 20
+)
+
+// readJSON decodes a request's body. If it cannot, it answers and returns false.
+func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, most int64, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, most)).Decode(v)
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, new(*http.MaxBytesError)):
+		s.jsonError(w, fmt.Sprintf("the request is larger than %d MiB", most>>20), http.StatusRequestEntityTooLarge)
+	default:
+		s.jsonError(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
+	}
+	return false
 }
 
 // --- Sync ---
 
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	var req dsync.SyncRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.jsonError(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
+	if !s.readJSON(w, r, maxSyncBytes, &req) {
 		return
 	}
-
-	// A sync reads and writes in several transactions, which must not mix with
-	// another's. Read endpoints (v2 query API, blob GETs) stay concurrent,
-	// because WAL keeps reads non-blocking.
-	s.syncLock.Lock()
-	defer s.syncLock.Unlock()
 
 	// Promote chi's RequestID into the logging-package context key so the
 	// shared ContextHandler emits it as request_id on every record. Lets
@@ -140,7 +162,11 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		slog.Int("heads", len(req.Heads)),
 	)
 
+	// Read endpoints (v2 query API, blob GETs) need no lock, because WAL keeps
+	// reads non-blocking. The answer is sent without it: that can take a while.
+	s.syncLock.Lock()
 	resp, err := s.engine.HandleSync(ctx, req)
+	s.syncLock.Unlock()
 	if err != nil {
 		s.logger.ErrorContext(ctx, "sync failed",
 			slog.String("actor_id", string(req.ActorID)),
@@ -168,15 +194,13 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 // first, and 403 if the item cannot be leased.
 func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 	var req dsync.ClaimRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.jsonError(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
+	if !s.readJSON(w, r, maxOtherBytes, &req) {
 		return
 	}
-	s.syncLock.Lock()
-	defer s.syncLock.Unlock()
-
 	ctx := logging.WithRequestID(r.Context(), middleware.GetReqID(r.Context()))
+	s.syncLock.Lock()
 	err := s.engine.HandleClaim(ctx, req)
+	s.syncLock.Unlock()
 	s.logger.InfoContext(ctx, "claim", slog.String("actor_id", string(req.ActorID)), slog.Any("refused", err))
 	switch {
 	case errors.Is(err, dsync.ErrClaimStale):
@@ -207,8 +231,7 @@ type blobCheckResponse struct {
 
 func (s *Server) handleBlobCheck(w http.ResponseWriter, r *http.Request) {
 	var req blobCheckRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.jsonError(w, "invalid request", http.StatusBadRequest)
+	if !s.readJSON(w, r, maxOtherBytes, &req) {
 		return
 	}
 

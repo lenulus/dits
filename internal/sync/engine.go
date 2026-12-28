@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 
@@ -17,8 +18,8 @@ import (
 
 // SignatureMode controls how the engine handles event signatures during sync.
 const (
-	SignatureModeWarn   = "warn"   // log warnings, accept events (default)
-	SignatureModeReject = "reject" // reject events whose signature is missing or can't be verified
+	SignatureModeWarn   = "warn"   // log warnings, accept events
+	SignatureModeReject = "reject" // reject events whose signature is missing or can't be verified (default of dits-server)
 	SignatureModeIgnore = "ignore" // skip signature verification entirely
 )
 
@@ -28,6 +29,7 @@ type Engine struct {
 	logger        *slog.Logger
 	signatureMode string
 	admins        []domain.ActorID // who may change the project's settings
+	acceptForged  bool             // see AcceptForged
 }
 
 func NewEngine(db store.DB) *Engine {
@@ -38,13 +40,34 @@ func NewEngineWithLogger(db store.DB, logger *slog.Logger) *Engine {
 	return &Engine{db: db, logger: logger, signatureMode: SignatureModeWarn}
 }
 
-// SetSignatureMode configures signature enforcement: "warn" (default), "reject", or "ignore".
+// SetSignatureMode configures how a server treats signatures: "warn", "reject", or "ignore".
 func (e *Engine) SetSignatureMode(mode string) {
 	e.signatureMode = mode
 }
 
-// HandleSync processes a sync request (server-side).
-func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse, error) {
+// atomically runs f with an engine that stores either everything or nothing.
+func (e *Engine) atomically(ctx context.Context, f func(*Engine) error) error {
+	return e.db.InTx(ctx, func(db store.DB) error {
+		in := *e
+		in.db = db
+		return f(&in)
+	})
+}
+
+// HandleSync processes a sync request (server-side). If it fails, it stores
+// nothing.
+func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (resp *SyncResponse, err error) {
+	err = e.atomically(ctx, func(e *Engine) error {
+		resp, err = e.handleSync(ctx, req)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse, error) {
 	meta, err := e.checkProject(ctx, req.ProjectKey)
 	if err != nil {
 		return nil, err
@@ -66,6 +89,14 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	if err := e.registerNamed(ctx, req); err != nil {
 		return nil, err
 	}
+	if err := e.registerKeys(ctx, req.Keys, req.NodeID); err != nil {
+		return nil, err
+	}
+
+	// Clients can send what is already here. A second copy must change nothing.
+	if req.Events, err = e.unknownEvents(ctx, req.Events); err != nil {
+		return nil, err
+	}
 
 	// 0b. Verify signatures on pushed events.
 	if len(req.Events) > 0 && e.signatureMode != SignatureModeIgnore {
@@ -76,13 +107,7 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 
 	// 0c. Advisory protocol validation on pushed events (log, don't reject).
 	if len(req.Events) > 0 {
-		var fresh []domain.Event
-		for _, evt := range req.Events { // clients also send back what they got
-			if known, err := e.db.GetEvent(ctx, evt.ID); err == nil && known == nil {
-				fresh = append(fresh, evt)
-			}
-		}
-		e.advisoryProtocolValidation(ctx, fresh)
+		e.advisoryProtocolValidation(ctx, req.Events)
 	}
 
 	// 1. Ingest client events.
@@ -163,6 +188,9 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	}
 	if resp.Names, err = e.db.GetActorNames(ctx); err != nil {
 		return nil, fmt.Errorf("loading names: %w", err)
+	}
+	if resp.Keys, err = e.keysFor(ctx, missingEvents); err != nil {
+		return nil, fmt.Errorf("loading keys: %w", err)
 	}
 
 	resp.MetaRefused = metaRefused
@@ -269,11 +297,71 @@ func (e *Engine) ApplySync(ctx context.Context, resp *SyncResponse, serverNodeID
 	return err
 }
 
-// ApplySyncWithChanges is ApplySync, also reporting which shared IDs changed.
-func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, serverNodeID domain.NodeID) ([]store.SharedIDChange, error) {
-	// 1. Ingest server events.
-	if len(resp.Events) > 0 {
-		if err := e.db.AppendEvents(ctx, resp.Events); err != nil {
+// Applied tells what a sync response changed here.
+type Applied struct {
+	SharedIDs  []store.SharedIDChange // set or replaced
+	Unverified int                    // new events without a signature that could be checked
+}
+
+// ErrForged means that an event is not signed by the actor it names.
+var ErrForged = errors.New("invalid signature")
+
+// AcceptForged makes ApplySync take events with an invalid signature too.
+func (e *Engine) AcceptForged() { e.acceptForged = true }
+
+// ApplySyncWithChanges is ApplySync, also reporting what changed. If it fails,
+// it stores nothing.
+func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, serverNodeID domain.NodeID) (applied *Applied, err error) {
+	err = e.atomically(ctx, func(e *Engine) error {
+		applied, err = e.applySync(ctx, resp, serverNodeID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return applied, nil
+}
+
+// checkPulled counts events that cannot be verified. The server may hold some,
+// for example from before events were signed. But a signature that is there and
+// wrong means that someone changed the event, or wrote it in another's name.
+func (e *Engine) checkPulled(ctx context.Context, events []domain.Event) (unverified int, err error) {
+	for i := range events {
+		evt := &events[i]
+		err := e.verifyEventSignature(ctx, evt)
+		if err == nil {
+			continue
+		}
+		unverified++
+		e.logger.DebugContext(ctx, "signature not verified", "event_id", evt.ID, "actor_id", evt.ActorID, "error", err)
+		if errors.Is(err, ErrForged) && !e.acceptForged {
+			return 0, fmt.Errorf("the server sent event %s in the name of %s: %w", evt.ID, evt.ActorID, err)
+		}
+	}
+	return unverified, nil
+}
+
+func (e *Engine) applySync(ctx context.Context, resp *SyncResponse, serverNodeID domain.NodeID) (*Applied, error) {
+	// 1. Ingest server events that are new and genuine.
+	if err := e.saveNames(ctx, resp.Names); err != nil {
+		return nil, err
+	}
+	if err := e.registerNamed(ctx, SyncRequest{Names: resp.Names}); err != nil {
+		return nil, err
+	}
+	if err := e.registerKeys(ctx, resp.Keys, ""); err != nil {
+		return nil, err
+	}
+	fresh, err := e.unknownEvents(ctx, resp.Events)
+	if err != nil {
+		return nil, err
+	}
+	unverified, err := e.checkPulled(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	if len(fresh) > 0 {
+		if err := e.db.AppendEvents(ctx, fresh); err != nil {
 			return nil, fmt.Errorf("ingesting server events: %w", err)
 		}
 	}
@@ -315,16 +403,12 @@ func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, s
 		}
 	}
 
-	if err := e.saveNames(ctx, resp.Names); err != nil {
-		return nil, err
-	}
-
 	// 5. Store server heads.
 	if err := e.db.SetRemoteHeads(ctx, serverNodeID, resp.Heads); err != nil {
 		return nil, err
 	}
 
-	return changes, nil
+	return &Applied{SharedIDs: changes, Unverified: unverified}, nil
 }
 
 // BuildSyncRequest creates a sync request to send to the server.
@@ -358,7 +442,13 @@ func (e *Engine) BuildSyncRequest(ctx context.Context, nodeID domain.NodeID, pro
 		return nil, err
 	}
 
+	keys, err := e.keysFor(ctx, eventsToPush)
+	if err != nil {
+		return nil, err
+	}
+
 	return &SyncRequest{
+		Keys:        keys,
 		Names:       names,
 		NodeID:      nodeID,
 		ProjectKey:  projectKey,
@@ -519,6 +609,53 @@ func (e *Engine) registerNamed(ctx context.Context, req SyncRequest) error {
 	return nil
 }
 
+// registerKeys records keys that belong to the actors they are said to.
+func (e *Engine) registerKeys(ctx context.Context, keys map[domain.ActorID]string, node domain.NodeID) error {
+	for id, key := range keys {
+		registered, err := e.db.GetActorPublicKey(ctx, id)
+		if err != nil {
+			return err
+		}
+		if registered == key || !keyMatchesActor(key, id) {
+			continue
+		}
+		if err := e.registerActor(ctx, SyncRequest{ActorID: id, PublicKey: key, NodeID: node}); err != nil {
+			e.logger.WarnContext(ctx, "failed to register actor", "actor_id", id, "error", err)
+		}
+	}
+	return nil
+}
+
+// keysFor returns the keys known here of the actors that events are by.
+func (e *Engine) keysFor(ctx context.Context, events []domain.Event) (map[domain.ActorID]string, error) {
+	keys := map[domain.ActorID]string{}
+	for _, evt := range events {
+		if _, done := keys[evt.ActorID]; done {
+			continue
+		}
+		key, err := e.db.GetActorPublicKey(ctx, evt.ActorID)
+		if err != nil {
+			return nil, err
+		}
+		keys[evt.ActorID] = key
+	}
+	maps.DeleteFunc(keys, func(_ domain.ActorID, key string) bool { return key == "" })
+	return keys, nil
+}
+
+// unknownEvents leaves out events that are stored here.
+func (e *Engine) unknownEvents(ctx context.Context, events []domain.Event) ([]domain.Event, error) {
+	var unknown []domain.Event
+	for _, evt := range events {
+		if has, err := e.db.HasEvent(ctx, evt.ID); err != nil {
+			return nil, err
+		} else if !has {
+			unknown = append(unknown, evt)
+		}
+	}
+	return unknown, nil
+}
+
 func keyMatchesActor(publicKey string, actorID domain.ActorID) bool {
 	key, err := crypto.ParsePublicKey(publicKey)
 	return err == nil && crypto.ActorIDForKey(key) == actorID
@@ -573,7 +710,7 @@ func (e *Engine) verifyEventSignature(ctx context.Context, evt *domain.Event) er
 		return err
 	}
 	if !valid {
-		return errors.New("invalid signature")
+		return ErrForged
 	}
 	return nil
 }

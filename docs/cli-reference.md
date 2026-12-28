@@ -389,8 +389,11 @@ dits sync [flags]
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--server` | `-s` | Server URL (overrides config) |
+| `--accept-bad-signatures` | | Take changes from the server even if they are not signed by who they name |
 
 Pushes local events to server, pulls remote events, transfers missing blobs in both directions. On first use with `--server`, saves the URL to config.
+
+Events from the server are checked too. If one has a signature that is wrong for the actor it names, nothing is taken and the command fails: someone changed the event, or wrote it in another's name. Events that are unsigned, or whose key the server does not send, are taken, and the command says how many there were.
 
 ---
 
@@ -499,14 +502,25 @@ dits-server [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--addr` | `:8484` | Listen address |
+| `--addr` | `127.0.0.1:8484` | Listen address. The default serves only this machine. `:8484` serves every network the machine is on: then use a token too |
 | `--db` | `dits-server.db` | SQLite database path |
 | `--blobs` | `./blobs` | Blob storage directory |
 | `--project` | (required) | Project key |
 | `--admin` | (nobody) | Actor ID whose changes to the project settings (`dits meta`) the server accepts and passes on; `dits identity show` prints it. Repeat the flag for more |
-| `--signature-mode` | `warn` | `warn` logs events whose signature can't be verified, `reject` refuses them, `ignore` doesn't check |
+| `--signature-mode` | `reject` | `reject` refuses a sync if any new event has a signature that can't be verified, `warn` only logs it, `ignore` doesn't check |
 | `--token-file` | (none) | File holding an access token that clients must present. The `DITS_SERVER_TOKEN` environment variable works too. With neither, anyone who can reach the server can use it |
 
 The token is sent in plain text over `http://`. Put a TLS proxy in front of the server unless the network is trusted.
+
+A sync can carry up to 64 MiB of JSON. It takes effect as a whole or not at all.
+
+### Upgrading a server from before these defaults
+
+1. Upgrade the server before its clients. Older clients work with a newer server, but newer clients can be refused leases by an older one.
+2. If other machines use the server, start it with `--addr :8484`: it used to listen on every network by default.
+3. Name who may change the project settings with `--admin`. Without it, changes made with `dits meta` no longer reach others.
+4. If a project was made before events were signed, start the server with `--signature-mode warn`.
+
+The first start converts the database, so keep a copy of it if you may want to go back.
 
 Graceful shutdown on SIGINT/SIGTERM with 10-second drain timeout.

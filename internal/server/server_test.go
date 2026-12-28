@@ -583,3 +583,17 @@ func TestV1_BlobsRefuseOtherPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestLimits(t *testing.T) {
+	srv, _ := setupServer(t)
+	for path, most := range map[string]int{"/api/v1/claim": 4 << 20, "/api/v1/blobs/check": 4 << 20, "/api/v1/sync": 64 << 20} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"x":"`+strings.Repeat("a", most)+`"}`)))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, path)
+	}
+	h := srv.HTTPServer("127.0.0.1:0")
+	assert.NotZero(t, h.ReadHeaderTimeout)
+	assert.NotZero(t, h.ReadTimeout)
+	assert.NotZero(t, h.WriteTimeout)
+	assert.NotZero(t, h.IdleTimeout)
+}

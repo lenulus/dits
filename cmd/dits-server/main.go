@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -41,12 +42,22 @@ func loadToken(path string) (string, error) {
 	return token, nil
 }
 
+// onlyThisMachine reports whether only this machine can reach an address.
+func onlyThisMachine(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
 func main() {
-	addr := flag.String("addr", ":8484", "listen address")
+	addr := flag.String("addr", "127.0.0.1:8484", "listen address; the default serves only this machine, :8484 serves every network it is on")
 	dbPath := flag.String("db", "dits-server.db", "database path")
 	blobDir := flag.String("blobs", "./blobs", "blob storage directory")
 	projectKey := flag.String("project", "", "project key (required)")
-	signatureMode := flag.String("signature-mode", "warn", "signature enforcement: warn, reject, or ignore")
+	signatureMode := flag.String("signature-mode", dsync.SignatureModeReject, "signature enforcement: warn, reject, or ignore")
 	var admins []domain.ActorID
 	flag.Func("admin", "actor ID that may change the project's settings with dits meta (see: dits identity show); repeat it for more (default: nobody)", func(id string) error {
 		if !strings.HasPrefix(id, "actor_") {
@@ -119,9 +130,9 @@ func main() {
 	srv.SetSignatureMode(*signatureMode)
 	srv.SetAuthToken(token)
 	srv.SetAdmins(admins)
-	httpSrv := &http.Server{
-		Addr:    *addr,
-		Handler: srv,
+	httpSrv := srv.HTTPServer(*addr)
+	if token == "" && !onlyThisMachine(*addr) {
+		logger.Warn("anyone who can reach this address can use the server; require a token with --token-file", "addr", *addr)
 	}
 
 	// Graceful shutdown on SIGINT/SIGTERM.

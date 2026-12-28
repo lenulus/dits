@@ -490,9 +490,9 @@ func (c syncClient) request(server *sqlite.Store) *dsync.SyncResponse {
 
 func (c syncClient) sync(server *sqlite.Store) []store.SharedIDChange {
 	c.t.Helper()
-	changes, err := dsync.NewEngine(c.db).ApplySyncWithChanges(context.Background(), c.request(server), "server")
+	applied, err := dsync.NewEngine(c.db).ApplySyncWithChanges(context.Background(), c.request(server), "server")
 	require.NoError(c.t, err)
-	return changes
+	return applied.SharedIDs
 }
 
 func sharedIDs(t *testing.T, db *sqlite.Store) map[domain.WorkItemID]domain.SharedID {

@@ -25,6 +25,7 @@ var syncCmd = &cobra.Command{
 			return err
 		}
 		w.SetLogger(cliLogger)
+		w.AcceptForged, _ = cmd.Flags().GetBool("accept-bad-signatures")
 		defer w.Shutdown()
 
 		if serverURL == "" && w.Proj.Config.ServerURL == "" {
@@ -58,7 +59,7 @@ var syncCmd = &cobra.Command{
 			}
 			return printJSON(map[string]any{
 				"pushed": res.Pushed, "pulled": res.Pulled, "new_shared_ids": res.NewSharedIDs, "received": received, "waiting_on_you": waiting, "renumbered": renumbered,
-				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded, "meta_refused": res.MetaRefused,
+				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded, "meta_refused": res.MetaRefused, "unverified": res.Unverified,
 			})
 		}
 		fmt.Printf("  Pushed %d events\n", res.Pushed)
@@ -68,6 +69,9 @@ var syncCmd = &cobra.Command{
 		}
 		for _, c := range res.Renumbered {
 			fmt.Printf("  Renumbered %s -> %s: %s\n", c.Old, c.New, c.Title)
+		}
+		if res.Unverified > 0 {
+			fmt.Printf("  Not verified: %d of these are not signed in a way that could be checked, so who made them is not certain\n", res.Unverified)
 		}
 		if res.MetaRefused != "" {
 			fmt.Printf("  Not sent: the project settings changed here (dits meta), so others do not get them: %s\n", res.MetaRefused)
@@ -179,6 +183,7 @@ var remoteShowCmd = &cobra.Command{
 
 func init() {
 	syncCmd.Flags().Bool("json", false, "Print the result as JSON")
+	syncCmd.Flags().Bool("accept-bad-signatures", false, "Take changes from the server even if they are not signed by who they name")
 	syncCmd.Flags().StringP("server", "s", "", "Server URL (overrides config)")
 
 	remoteCmd.AddCommand(remoteSetCmd)

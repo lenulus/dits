@@ -45,7 +45,7 @@ dits work observe MYPROJ-2 --summary "CPU spike at 10:00"
 dits work finding MYPROJ-2 --statement "Memory leak in service X" --confidence 0.8
 
 # Sync with a server
-dits-server --project MYPROJ --addr :8484 &
+dits-server --project MYPROJ &   # only for this machine; see docs/cli-reference.md to share it
 dits remote set http://localhost:8484
 dits sync
 ```
@@ -99,7 +99,7 @@ make test           # Run all tests
 make vet            # Run go vet
 ```
 
-Requires Go 1.21+ (uses `log/slog`). No CGo — SQLite via `modernc.org/sqlite`.
+Requires Go 1.25+. No CGo — SQLite via `modernc.org/sqlite`.
 
 ## Claude Code integration
 

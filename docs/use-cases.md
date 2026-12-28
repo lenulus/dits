@@ -306,7 +306,7 @@ dits work unblock PROJ-13
 
 ```bash
 # Start the server
-dits-server --project MYPROJ --addr :8484 --db /data/dits-server.db --blobs /data/blobs
+dits-server --project MYPROJ --addr :8484 --token-file /data/token --db /data/dits-server.db --blobs /data/blobs
 
 # Health check
 curl http://localhost:8484/api/v1/health
@@ -363,8 +363,9 @@ dits identity show
 # Node ID:    node_01KNFY...
 
 # Every event is signed with your Ed25519 key
-# By default the server only logs bad signatures. To refuse them:
-dits-server --project PROJ --signature-mode reject
+# The server refuses events that are not signed by who they name, and clients
+# check what they get from it
+dits-server --project PROJ
 ```
 
 ---

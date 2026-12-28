@@ -105,5 +105,8 @@ type DB interface {
 	SyncStore
 	ActorStore
 	OverlayStore
+	// InTx runs f with a store whose every read and write is part of one
+	// transaction. If f fails, nothing that it wrote remains.
+	InTx(ctx context.Context, f func(DB) error) error
 	Close() error
 }

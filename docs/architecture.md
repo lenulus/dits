@@ -241,7 +241,7 @@ Every event is signed before storage. The signature covers canonical JSON of the
 
 ### Verification
 
-By default the server verifies signatures in **warn mode**: invalid signatures are logged but events are not rejected. In **reject mode** it refuses events it can't verify, including those from actors it doesn't know.
+By default (**reject mode**) the server refuses events it can't verify, including those from actors whose key it doesn't know. In **warn mode** it only logs them. Clients verify what they pull as well.
 
 ## Private Overlay
 
@@ -254,19 +254,20 @@ The overlay layer provides local-only data that never touches the sync protocol:
 
 ## SQLite Schema
 
-Seven migrations build the schema incrementally:
+Ten migrations build the schema incrementally:
 
 | Migration | Tables |
 |-----------|--------|
 | 001_initial | events, event_parents, dag_heads, work_items, work_item_labels, work_item_assignees, work_item_comments, shared_id_counter, meta_config |
 | 002_sync_state | sync_remotes, sync_remote_heads |
-| 003_artifacts | work_item_artifacts |
+| 003_attachments | work_item_artifacts |
 | 004_actors | actors |
 | 005_overlay | overlay_annotations, overlay_labels |
 | 006_relations | work_item_relations |
 | 007_coordination | work_item_checkpoints, work_item_observations, work_item_findings, work_item_attempts |
 | 008_evals | work_item_evals |
 | 009_outcomes | work_item_outcomes |
+| 010_actor_names | actor_names |
 
 All tables use `CREATE TABLE IF NOT EXISTS` for idempotent migration.
 

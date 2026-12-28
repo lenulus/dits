@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Client handles HTTP communication with the sync server.
@@ -17,10 +19,27 @@ type Client struct {
 	httpClient *http.Client
 }
 
+// A server that does not answer must not hold up a client for ever. Large files
+// can take long to send, so the whole exchange gets much more time than each
+// step of it at which nothing moves.
+const (
+	connectTimeout  = 10 * time.Second
+	answerTimeout   = time.Minute // from the end of the request
+	exchangeTimeout = 10 * time.Minute
+)
+
+var transport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = connectTimeout
+	t.ResponseHeaderTimeout = answerTimeout
+	return t
+}()
+
 func NewClient(serverURL string) *Client {
 	return &Client{
 		serverURL:  serverURL,
-		httpClient: &http.Client{},
+		httpClient: &http.Client{Transport: transport, Timeout: exchangeTimeout},
 	}
 }
 

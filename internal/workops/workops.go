@@ -39,7 +39,10 @@ type WorkOps struct {
 	Proj *project.Project
 	// OnNotice, if set, gets messages for the user that are not part of a result.
 	OnNotice func(string)
-	logger   *slog.Logger
+
+	// AcceptForged makes Sync take events with an invalid signature too.
+	AcceptForged bool
+	logger       *slog.Logger
 }
 
 // Logger returns the configured logger, never nil.

@@ -132,7 +132,7 @@ Read-only tools (marked with the MCP `readOnlyHint` annotation so Claude
 Code's permission UI can auto-allow them):
 
 `dits_work_list`, `dits_work_show`, `dits_work_events`, `dits_meta_show`,
-`dits_identity_show`.
+`dits_identity_show`, `dits_work_inbox`.
 
 Mutating tools (gated by the usual permission prompt):
 
@@ -141,9 +141,9 @@ Mutating tools (gated by the usual permission prompt):
 `dits_work_review_complete`, `dits_work_lease_renew`, `dits_work_lease_release`,
 `dits_work_start`, `dits_work_checkpoint`, `dits_work_complete`,
 `dits_work_fail`, `dits_work_observe`, `dits_work_finding`,
-`dits_work_attach`, `dits_work_eval_request`, `dits_work_eval_complete`,
+`dits_work_attach`, `dits_work_download`, `dits_work_eval_request`, `dits_work_eval_complete`,
 `dits_work_retain`, `dits_work_discard`, `dits_work_handoff`,
-`dits_work_link`, `dits_work_status`, `dits_work_assign`,
+`dits_work_link`, `dits_work_status`, `dits_work_priority`, `dits_work_assign`,
 `dits_work_comment`, `dits_work_block`, `dits_work_unblock`,
 `dits_work_close`, `dits_work_reopen`, `dits_sync`.
 

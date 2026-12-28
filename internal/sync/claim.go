@@ -35,6 +35,10 @@ var (
 // clients that lease an item without asking both believe they have it until
 // they sync. Calls must not overlap, nor overlap with HandleSync.
 func (e *Engine) HandleClaim(ctx context.Context, req ClaimRequest) error {
+	return e.atomically(ctx, func(e *Engine) error { return e.handleClaim(ctx, req) })
+}
+
+func (e *Engine) handleClaim(ctx context.Context, req ClaimRequest) error {
 	if len(req.Events) == 0 {
 		return errors.New("a claim needs events")
 	}
@@ -128,6 +132,10 @@ func (e *Engine) HandleClaim(ctx context.Context, req ClaimRequest) error {
 
 // Ingest stores events that are already agreed on, such as a granted claim.
 func (e *Engine) Ingest(ctx context.Context, events []domain.Event) error {
+	return e.atomically(ctx, func(e *Engine) error { return e.ingest(ctx, events) })
+}
+
+func (e *Engine) ingest(ctx context.Context, events []domain.Event) error {
 	if err := e.db.AppendEvents(ctx, events); err != nil {
 		return err
 	}

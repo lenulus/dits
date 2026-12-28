@@ -526,9 +526,11 @@ Signature covers canonical JSON of the event: all fields except `signature`, sor
 
 Set by the server's `--signature-mode`:
 
-- **warn** (default): signatures that can't be verified are logged; events are accepted.
-- **reject**: a push fails as a whole if any event is unsigned, has an invalid signature, or comes from an actor whose key isn't registered. An actor registers by syncing once, so when moving a project to a new server, every actor must try a sync before events by all of them are accepted.
+- **warn**: signatures that can't be verified are logged; events are accepted.
+- **reject** (default): a push fails as a whole if any new event is unsigned, has an invalid signature, or comes from an actor whose key isn't known. Clients send the keys of the actors whose events they push; a key counts only for the actor ID derived from it.
 - **ignore**: signatures aren't checked.
+
+Clients verify what they pull, with the keys the server sends along. A wrong signature fails the pull as a whole, unless the user accepts it; unsigned events and unknown keys are reported.
 
 ### 10.4 Server Access
 
@@ -536,7 +538,7 @@ A server can be given one shared access token. All endpoints except health then 
 
 ### 10.5 Actor Registry
 
-Clients send `actor_id` and `public_key` in sync requests. Server stores in `actors` table.
+Clients send `actor_id` and `public_key` in sync requests, and `actor_keys` for the other actors whose events they push. Both sides store them in the `actors` table.
 
 The first key registered for an actor can't be replaced. The one exception: a key that the actor ID wasn't derived from gives way to the key it was derived from. In reject mode only the latter can be registered, and a sync that presents another key fails.
 
@@ -573,7 +575,7 @@ SQLite database (configurable path). Blob store (configurable directory).
 
 ### 12.3 Schema
 
-Seven incremental migrations:
+Ten incremental migrations:
 
 | # | Tables |
 |---|--------|
@@ -586,6 +588,7 @@ Seven incremental migrations:
 | 007 | work_item_checkpoints, work_item_observations, work_item_findings, work_item_attempts |
 | 008 | work_item_evals |
 | 009 | work_item_outcomes |
+| 010 | actor_names |
 
 ---
 

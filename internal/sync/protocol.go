@@ -16,6 +16,9 @@ type SyncRequest struct {
 	// SignedMeta is Meta again, if it is not what every project starts with. The
 	// server takes new settings only from here.
 	SignedMeta *SignedMeta `json:"signed_meta,omitempty"`
+	// Keys are those that Events are signed with. They need no other source of
+	// trust, because an actor ID is derived from its key.
+	Keys map[domain.ActorID]string `json:"actor_keys,omitempty"`
 }
 
 // SignedMeta is a project's settings, signed by who sends them.
@@ -34,4 +37,6 @@ type SyncResponse struct {
 	Names     []domain.ActorName                    `json:"actor_names,omitempty"`
 	// MetaRefused says why the server did not take the client's newer settings.
 	MetaRefused string `json:"meta_refused,omitempty"`
+	// Keys are those that Events are signed with.
+	Keys map[domain.ActorID]string `json:"actor_keys,omitempty"`
 }

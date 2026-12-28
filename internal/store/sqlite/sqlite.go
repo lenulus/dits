@@ -21,6 +21,7 @@ var migrationsFS embed.FS
 
 type Store struct {
 	db *sql.DB
+	q  querier // db, or the transaction this store is for; see InTx
 }
 
 var _ store.DB = (*Store)(nil)
@@ -35,7 +36,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
 
-	s := &Store{db: db}
+	s := &Store{db: db, q: db}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("running migrations: %w", err)
@@ -105,7 +106,7 @@ func timeText(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.0
 
 // padTimes rewrites times stored in RFC3339Nano.
 func (s *Store) padTimes(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -167,7 +168,7 @@ func (s *Store) backfill() error {
 
 // repairHeads computes the heads anew from the events.
 func (s *Store) repairHeads(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -211,7 +212,7 @@ func (s *Store) addColumnIfNotExists(table, column, colType string) {
 // --- EventStore ---
 
 func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -283,7 +284,7 @@ func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
 }
 
 func (s *Store) GetEvent(ctx context.Context, id domain.EventID) (*domain.Event, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.q.QueryRowContext(ctx,
 		`SELECT id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature FROM events WHERE id = ?`, id)
 
 	e, err := scanEvent(row)
@@ -303,7 +304,7 @@ func (s *Store) GetEvent(ctx context.Context, id domain.EventID) (*domain.Event,
 }
 
 func (s *Store) GetEventsForWorkItem(ctx context.Context, workItemID domain.WorkItemID) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature
 		 FROM events WHERE work_item_id = ? ORDER BY timestamp`, workItemID)
 	if err != nil {
@@ -328,7 +329,7 @@ func (s *Store) GetEventsForWorkItem(ctx context.Context, workItemID domain.Work
 }
 
 func (s *Store) GetHeads(ctx context.Context, workItemID domain.WorkItemID) ([]domain.EventID, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT event_id FROM dag_heads WHERE work_item_id = ?`, workItemID)
 	if err != nil {
 		return nil, err
@@ -347,7 +348,7 @@ func (s *Store) GetHeads(ctx context.Context, workItemID domain.WorkItemID) ([]d
 }
 
 func (s *Store) GetAllHeads(ctx context.Context) ([]domain.EventID, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT event_id FROM dag_heads`)
+	rows, err := s.q.QueryContext(ctx, `SELECT event_id FROM dag_heads`)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +366,7 @@ func (s *Store) GetAllHeads(ctx context.Context) ([]domain.EventID, error) {
 }
 
 func (s *Store) getParents(ctx context.Context, eventID domain.EventID) ([]domain.EventID, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT parent_id FROM event_parents WHERE event_id = ?`, eventID)
 	if err != nil {
 		return nil, err
@@ -386,7 +387,7 @@ func (s *Store) getParents(ctx context.Context, eventID domain.EventID) ([]domai
 // --- WorkItemStore ---
 
 func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -656,7 +657,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 }
 
 func (s *Store) GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.q.QueryRowContext(ctx,
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
@@ -666,7 +667,7 @@ func (s *Store) GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.
 }
 
 func (s *Store) GetWorkItemBySharedID(ctx context.Context, id domain.SharedID) (*domain.WorkItem, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.q.QueryRowContext(ctx,
 		`SELECT id, shared_id, kind, title, body, status, priority,
 		  lease_holder, lease_expires_at, lease_id, lease_generation,
 		  current_attempt, blocked, blocked_reason,
@@ -740,7 +741,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 		query += fmt.Sprintf(" OFFSET %d", filter.Offset)
 	}
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -758,7 +759,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 }
 
 func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItemID, projectKey string) (domain.SharedID, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -810,7 +811,7 @@ func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItem
 }
 
 func (s *Store) GetSharedIDs(ctx context.Context) (map[domain.WorkItemID]domain.SharedID, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, shared_id FROM work_items WHERE shared_id IS NOT NULL`)
+	rows, err := s.q.QueryContext(ctx, `SELECT id, shared_id FROM work_items WHERE shared_id IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -836,7 +837,7 @@ func (s *Store) ApplySharedIDs(ctx context.Context, assigned map[domain.WorkItem
 		return nil, nil
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -934,7 +935,7 @@ func splitSharedID(id domain.SharedID) (key string, n int, ok bool) {
 // --- MetaStore ---
 
 func (s *Store) GetCurrentMeta(ctx context.Context) (*domain.MetaConfig, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.q.QueryRowContext(ctx,
 		`SELECT config_json FROM meta_config ORDER BY version DESC LIMIT 1`)
 
 	var configJSON string
@@ -957,14 +958,14 @@ func (s *Store) SaveMeta(ctx context.Context, meta *domain.MetaConfig) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = s.q.ExecContext(ctx,
 		`INSERT OR REPLACE INTO meta_config (version, config_json) VALUES (?, ?)`,
 		meta.Version, string(data))
 	return err
 }
 
 func (s *Store) SaveMetaIfVersion(ctx context.Context, meta *domain.MetaConfig, expectedVersion domain.MetaVersion) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -1199,7 +1200,7 @@ func clearExpiredLease(wi *domain.WorkItem) {
 
 func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem) error {
 	// Labels
-	rows, err := s.db.QueryContext(ctx, `SELECT label_slug FROM work_item_labels WHERE work_item_id = ?`, wi.ID)
+	rows, err := s.q.QueryContext(ctx, `SELECT label_slug FROM work_item_labels WHERE work_item_id = ?`, wi.ID)
 	if err != nil {
 		return err
 	}
@@ -1214,7 +1215,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Assignees
-	rows2, err := s.db.QueryContext(ctx, `SELECT actor_id FROM work_item_assignees WHERE work_item_id = ?`, wi.ID)
+	rows2, err := s.q.QueryContext(ctx, `SELECT actor_id FROM work_item_assignees WHERE work_item_id = ?`, wi.ID)
 	if err != nil {
 		return err
 	}
@@ -1229,7 +1230,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Comments
-	rows3, err := s.db.QueryContext(ctx,
+	rows3, err := s.q.QueryContext(ctx,
 		`SELECT event_id, actor_id, body, produced_by, timestamp FROM work_item_comments WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
 		return err
@@ -1254,7 +1255,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Artifacts
-	rows4, err := s.db.QueryContext(ctx,
+	rows4, err := s.q.QueryContext(ctx,
 		`SELECT artifact_id, content_hash, filename, mime_type, size_bytes, artifact_type, semantic_role, produced_by, added_by, added_at
 		 FROM work_item_artifacts WHERE work_item_id = ? ORDER BY added_at`, wi.ID)
 	if err != nil {
@@ -1281,7 +1282,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Relations
-	rows5, err := s.db.QueryContext(ctx,
+	rows5, err := s.q.QueryContext(ctx,
 		`SELECT relation_type, target_work_item FROM work_item_relations WHERE work_item_id = ? ORDER BY relation_type, target_work_item`, wi.ID)
 	if err != nil {
 		return err
@@ -1297,7 +1298,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Checkpoints
-	rows6, err := s.db.QueryContext(ctx,
+	rows6, err := s.q.QueryContext(ctx,
 		`SELECT event_id, attempt_id, summary, progress, next_step, data, timestamp
 		 FROM work_item_checkpoints WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
@@ -1320,7 +1321,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Observations
-	rows7, err := s.db.QueryContext(ctx,
+	rows7, err := s.q.QueryContext(ctx,
 		`SELECT event_id, summary, data, produced_by, timestamp
 		 FROM work_item_observations WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
@@ -1349,7 +1350,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Findings
-	rows8, err := s.db.QueryContext(ctx,
+	rows8, err := s.q.QueryContext(ctx,
 		`SELECT event_id, statement, confidence, source, evidence_refs, produced_by, retracted, timestamp
 		 FROM work_item_findings WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
@@ -1380,7 +1381,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Attempts
-	rows9, err := s.db.QueryContext(ctx,
+	rows9, err := s.q.QueryContext(ctx,
 		`SELECT attempt_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative, COALESCE(summary, '')
 		 FROM work_item_attempts WHERE work_item_id = ? ORDER BY number`, wi.ID)
 	if err != nil {
@@ -1410,7 +1411,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Evals
-	rows10, err := s.db.QueryContext(ctx,
+	rows10, err := s.q.QueryContext(ctx,
 		`SELECT eval_id, event_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp
 		 FROM work_item_evals WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
@@ -1439,7 +1440,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 	}
 
 	// Outcomes
-	rows11, err := s.db.QueryContext(ctx,
+	rows11, err := s.q.QueryContext(ctx,
 		`SELECT event_id, subject_kind, subject_ref, decision, reason, eval_ref, actor_id, timestamp
 		 FROM work_item_outcomes WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
 	if err != nil {
@@ -1479,7 +1480,7 @@ func boolToInt(b bool) int {
 
 func (s *Store) HasEvent(ctx context.Context, id domain.EventID) (bool, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE id = ?`, id).Scan(&count)
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE id = ?`, id).Scan(&count)
 	return count > 0, err
 }
 
@@ -1498,7 +1499,7 @@ func (s *Store) GetAffectedWorkItemIDs(ctx context.Context, events []domain.Even
 // --- SyncStore ---
 
 func (s *Store) GetRemoteHeads(ctx context.Context, nodeID domain.NodeID) ([]domain.EventID, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT event_id FROM sync_remote_heads WHERE node_id = ?`, nodeID)
 	if err != nil {
 		return nil, err
@@ -1517,7 +1518,7 @@ func (s *Store) GetRemoteHeads(ctx context.Context, nodeID domain.NodeID) ([]dom
 }
 
 func (s *Store) SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads []domain.EventID) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -1548,7 +1549,7 @@ func (s *Store) SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads 
 // GetLastSync returns when this project last synced with a node; zero: never.
 func (s *Store) GetLastSync(ctx context.Context, nodeID domain.NodeID) (time.Time, error) {
 	var at sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT last_sync_at FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&at)
+	err := s.q.QueryRowContext(ctx, `SELECT last_sync_at FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !at.Valid {
 		return time.Time{}, nil
 	}
@@ -1560,7 +1561,7 @@ func (s *Store) GetLastSync(ctx context.Context, nodeID domain.NodeID) (time.Tim
 
 func (s *Store) GetSyncRemoteURL(ctx context.Context, nodeID domain.NodeID) (string, error) {
 	var url string
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(url, '') FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&url)
+	err := s.q.QueryRowContext(ctx, `SELECT COALESCE(url, '') FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&url)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1568,7 +1569,7 @@ func (s *Store) GetSyncRemoteURL(ctx context.Context, nodeID domain.NodeID) (str
 }
 
 func (s *Store) SetSyncRemote(ctx context.Context, nodeID domain.NodeID, url string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`INSERT INTO sync_remotes (node_id, url) VALUES (?, ?)
 		 ON CONFLICT(node_id) DO UPDATE SET url = excluded.url`,
 		nodeID, url)
@@ -1578,7 +1579,7 @@ func (s *Store) SetSyncRemote(ctx context.Context, nodeID domain.NodeID, url str
 // --- ActorStore ---
 
 func (s *Store) RegisterActor(ctx context.Context, actorID domain.ActorID, publicKey string, nodeID domain.NodeID) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`INSERT INTO actors (actor_id, public_key, node_id) VALUES (?, ?, ?)
 		 ON CONFLICT(actor_id) DO UPDATE SET public_key = excluded.public_key, node_id = excluded.node_id`,
 		actorID, publicKey, nodeID)
@@ -1587,7 +1588,7 @@ func (s *Store) RegisterActor(ctx context.Context, actorID domain.ActorID, publi
 
 func (s *Store) GetActorPublicKey(ctx context.Context, actorID domain.ActorID) (string, error) {
 	var pubKey string
-	err := s.db.QueryRowContext(ctx, `SELECT public_key FROM actors WHERE actor_id = ?`, actorID).Scan(&pubKey)
+	err := s.q.QueryRowContext(ctx, `SELECT public_key FROM actors WHERE actor_id = ?`, actorID).Scan(&pubKey)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1595,7 +1596,7 @@ func (s *Store) GetActorPublicKey(ctx context.Context, actorID domain.ActorID) (
 }
 
 func (s *Store) SaveActorName(ctx context.Context, n domain.ActorName) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`INSERT INTO actor_names (actor_id, name, public_key, named_at, signature) VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(actor_id) DO UPDATE SET name = excluded.name, public_key = excluded.public_key,
 		   named_at = excluded.named_at, signature = excluded.signature
@@ -1605,7 +1606,7 @@ func (s *Store) SaveActorName(ctx context.Context, n domain.ActorName) error {
 }
 
 func (s *Store) GetActorNames(ctx context.Context) ([]domain.ActorName, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT actor_id, name, public_key, named_at, signature FROM actor_names ORDER BY actor_id`)
+	rows, err := s.q.QueryContext(ctx, `SELECT actor_id, name, public_key, named_at, signature FROM actor_names ORDER BY actor_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1626,7 +1627,7 @@ func (s *Store) GetActorNames(ctx context.Context) ([]domain.ActorName, error) {
 // --- OverlayStore ---
 
 func (s *Store) SetAnnotation(ctx context.Context, workItemID domain.WorkItemID, key, value string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`INSERT INTO overlay_annotations (work_item_id, key, value) VALUES (?, ?, ?)
 		 ON CONFLICT(work_item_id, key) DO UPDATE SET value = excluded.value`,
 		workItemID, key, value)
@@ -1634,7 +1635,7 @@ func (s *Store) SetAnnotation(ctx context.Context, workItemID domain.WorkItemID,
 }
 
 func (s *Store) GetAnnotations(ctx context.Context, workItemID domain.WorkItemID) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT key, value FROM overlay_annotations WHERE work_item_id = ? ORDER BY key`, workItemID)
 	if err != nil {
 		return nil, err
@@ -1653,26 +1654,26 @@ func (s *Store) GetAnnotations(ctx context.Context, workItemID domain.WorkItemID
 }
 
 func (s *Store) DeleteAnnotation(ctx context.Context, workItemID domain.WorkItemID, key string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`DELETE FROM overlay_annotations WHERE work_item_id = ? AND key = ?`, workItemID, key)
 	return err
 }
 
 func (s *Store) AddPrivateLabel(ctx context.Context, workItemID domain.WorkItemID, label string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO overlay_labels (work_item_id, label) VALUES (?, ?)`,
 		workItemID, label)
 	return err
 }
 
 func (s *Store) RemovePrivateLabel(ctx context.Context, workItemID domain.WorkItemID, label string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.q.ExecContext(ctx,
 		`DELETE FROM overlay_labels WHERE work_item_id = ? AND label = ?`, workItemID, label)
 	return err
 }
 
 func (s *Store) GetPrivateLabels(ctx context.Context, workItemID domain.WorkItemID) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT label FROM overlay_labels WHERE work_item_id = ? ORDER BY label`, workItemID)
 	if err != nil {
 		return nil, err
@@ -1725,7 +1726,7 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter) ([]dom
 	}
 	query += fmt.Sprintf(" LIMIT %d", limit)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1748,7 +1749,7 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter) ([]dom
 }
 
 func (s *Store) GetArtifactsByHash(ctx context.Context, contentHash string) ([]domain.Artifact, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.q.QueryContext(ctx,
 		`SELECT artifact_id, content_hash, filename, mime_type, size_bytes, artifact_type, semantic_role, produced_by, added_by, added_at
 		 FROM work_item_artifacts WHERE content_hash = ? ORDER BY added_at`, contentHash)
 	if err != nil {
