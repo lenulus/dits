@@ -78,7 +78,7 @@ for an interactive UI.
 
 ## 5. Sync round-trip (manual, ~3 minutes)
 
-Verify the only network-touching tool, `dits_sync`, completes a full
+Verify that `dits_sync` completes a full
 push/pull cycle against a local `dits-server`.
 
 ```bash

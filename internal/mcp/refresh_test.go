@@ -77,8 +77,18 @@ func TestShowingItemsSyncsFirst(t *testing.T) {
 	require.Contains(t, call("dits_work_lease", map[string]any{"next": true}), "For dits_work_list")
 	require.Contains(t, call("dits_work_lease", map[string]any{"next": true}), "you still hold the lease")
 	require.Contains(t, call("dits_work_lease", map[string]any{"next": true, "id": "ACME-1"}), "not both")
+	// Agents synced after every item, although that had just been done.
+	require.Contains(t, call("dits_work_complete", map[string]any{"id": "ACME-1"}), "closed. Others can see this now")
+	onHub, err := hub.Proj.DB.GetWorkItemBySharedID(ctx, "ACME-1")
+	require.NoError(t, err)
+	require.Equal(t, "closed", onHub.Status)
+	call("dits_work_lease", map[string]any{"next": true})
 	ts.Close()
 	require.Contains(t, call("dits_work_list", nil), "may be out of date")
+	out := call("dits_work_complete", map[string]any{"id": "ACME-2"})
+	require.Contains(t, out, "The item is closed.")
+	require.NotContains(t, out, "can see this now")
+	require.Contains(t, out, "others do not see it yet")
 }
 
 // The server may grant a lease just as the caller gives up.

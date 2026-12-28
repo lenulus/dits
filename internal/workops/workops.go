@@ -39,6 +39,8 @@ type WorkOps struct {
 	Proj *project.Project
 	// OnNotice, if set, gets messages for the user that are not part of a result.
 	OnNotice func(string)
+	// Shared is whether the last change to who works on what reached the server.
+	Shared bool
 	// OnWait, if set, is called when LeaseNext finds nothing free and waits.
 	OnWait func(time.Duration)
 

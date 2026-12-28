@@ -31,7 +31,9 @@ func shared[T any](w *WorkOps, ctx context.Context, f func(context.Context) (T, 
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, shareTimeout)
 	defer cancel()
-	if err := w.syncQuietly(syncCtx, 0); err != nil {
+	err = w.syncQuietly(syncCtx, 0)
+	w.Shared = err == nil
+	if err != nil {
 		w.notify("Done here, but others do not see it yet: %v. Run dits sync when the server can be reached.", err)
 	}
 	return res, nil

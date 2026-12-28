@@ -10,6 +10,6 @@ To work on an item:
 3. dits_work_lease: claim an item of any kind, so nobody else works on it. With next=true you get the most important one that is free; add wait=true to wait for one if none is, instead of polling. The lease expires (see LeaseExpiresAt).
 4. dits_work_checkpoint: record progress; this also renews the lease.
 5. dits_work_complete with what you did, once it is checked and in place: this also closes the item. Or dits_work_fail with why. Either stays visible to whoever comes next. If the item stays open because it needs approval, ask with dits_work_ask.
-6. dits_sync: send the rest, such as new items and comments, if the project has a server. The other steps, and dits_work_show, sync by themselves.
+6. dits_sync only if you added items, comments or the like and the project has a server. Everything above syncs by itself, so do not call it after dits_work_complete.
 
 If you were interrupted, the item is in your inbox: lease it again and carry on with the same attempt.`

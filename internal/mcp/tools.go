@@ -559,7 +559,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 
 	// ---------- Sync ----------
 
-	tool("dits_sync", "Send your changes to the server and get everyone else's. Until then, others do not see what you did.",
+	tool("dits_sync", "Send new items, comments, findings and other such changes to the server. Not needed after dits_work_lease, start, checkpoint, complete or fail, which sync by themselves, nor to get the latest: tools that show or lease items do that.",
 		func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
 			return w.Sync(ctx, req.GetString("server", ""))
 		},
@@ -727,9 +727,17 @@ func complete(ctx context.Context, w *workops.WorkOps, id domain.WorkItemID, req
 		return nil, err
 	}
 	res, err := jsonResult(done.WorkItem)
-	if err == nil && done.OpenBecause != "" {
-		res.Content = append(res.Content, mcp.NewTextContent("The item stays open: "+done.OpenBecause))
+	if err != nil {
+		return nil, err
 	}
+	say := "The item is closed."
+	if done.OpenBecause != "" {
+		say = "The item stays open: " + strings.TrimSuffix(done.OpenBecause, ".") + "."
+	}
+	if w.Shared {
+		say += " Others can see this now; there is no need for dits_sync."
+	}
+	res.Content = append(res.Content, mcp.NewTextContent(say))
 	return res, err
 }
 

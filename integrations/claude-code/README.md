@@ -71,7 +71,8 @@ works against a local repo. There is no "remote mode." Syncing against a
 `dits-server` remote is an explicit action via the `dits_sync` tool, which
 shares the `internal/workops.Sync` code path with `dits sync` on the CLI.
 The exception is work ownership: leasing asks the server, and leasing,
-starting, checkpointing, finishing and releasing work sync by themselves.
+starting, checkpointing, finishing and releasing work sync by themselves, as
+do the tools that show or list items.
 
 ## Logging and debugging
 
