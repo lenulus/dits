@@ -96,7 +96,8 @@ Three forces converge:
 4. Cross-project federation. RE assumes a single coordinated portfolio
    (one project), consistent with DITS v2 non-goals.
 5. Real-time push (WebSocket/SSE). Polling against the existing query API
-   is sufficient for v1; streaming is a later optimization.
+   is sufficient for v1. (DITS has since gained `GET /api/v2/changes`, which
+   says when to look again.)
 
 ---
 

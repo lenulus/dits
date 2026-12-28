@@ -1136,6 +1136,15 @@ func clearExpiredLease(wi *domain.WorkItem) {
 	}
 }
 
+func (s *Store) NextLeaseExpiry(ctx context.Context) (time.Time, error) {
+	var at sql.NullString
+	err := s.q.QueryRowContext(ctx, `SELECT MIN(lease_expires_at) FROM work_items WHERE lease_expires_at > ?`, timeText(time.Now())).Scan(&at)
+	if err != nil || !at.Valid {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, at.String)
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1

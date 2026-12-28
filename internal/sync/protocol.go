@@ -61,4 +61,8 @@ type SyncResponse struct {
 	// does not remember the last sync as the client does. Heads are all it has.
 	// The client must send a full request: see Engine.Restart.
 	Forgotten bool `json:"forgotten,omitempty"`
+
+	// Changed reports whether the request brought the server anything new. It is
+	// for the server alone.
+	Changed bool `json:"-"`
 }

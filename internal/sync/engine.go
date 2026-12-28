@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 
@@ -92,6 +93,10 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		}
 	}
 
+	namesBefore, err := e.db.GetActorNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if err := e.saveNames(ctx, req.Names); err != nil {
 		return nil, err
 	}
@@ -127,6 +132,7 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	}
 
 	// 1b. Accept newer settings from an admin.
+	metaBefore := meta.Version
 	meta, metaRefused, err := e.updateMeta(ctx, meta, req)
 	if err != nil {
 		return nil, err
@@ -200,6 +206,8 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	if resp.Keys, err = e.keysFor(ctx, missingEvents); err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)
 	}
+
+	resp.Changed = len(req.Events) > 0 || meta.Version != metaBefore || !reflect.DeepEqual(resp.Names, namesBefore)
 
 	resp.MetaRefused = metaRefused
 	// At the same version, two changes made apart from each other can differ:

@@ -276,6 +276,30 @@ curl http://localhost:8484/api/v2/events?since=2026-04-01T00:00:00Z&limit=50
 | `since` | Events after this RFC3339 timestamp |
 | `limit` | Max results (default 100) |
 
+### GET /api/v2/changes
+
+Tells you when to look again, so that you need not keep asking. The answer never ends: it is a stream of [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events).
+
+```bash
+curl -N http://localhost:8484/api/v2/changes
+```
+
+```
+retry: 2000
+
+id: 5f0c9d1e2a3b-41
+data: {}
+
+: still here
+```
+
+A message comes after a sync that brought something new, after a granted claim, and when a lease runs out. It does not say what changed: sync, or ask the other endpoints. The first message comes at once, so listen first and then look. If you come back with the last `id` in a `Last-Event-ID` header, as browsers do by themselves, it only comes if you missed something.
+
+- Lines that start with `:` are signs of life, at least every 25 seconds. If there are none for a minute, connect again.
+- Several changes in quick succession can give one message.
+- `503`: 1,000 clients are listening already, or the server is stopping. `404`: the server is older than this endpoint. Ask every few seconds instead.
+- Besides the access token, this endpoint accepts the cookie of a [signed-in browser](watching.md).
+
 ### GET /api/v2/meta
 
 Get current meta configuration.

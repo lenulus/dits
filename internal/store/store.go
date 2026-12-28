@@ -61,6 +61,9 @@ type WorkItemStore interface {
 	// ApplySharedIDs adopts server-assigned shared IDs, replacing provisional
 	// local ones, and returns every work item whose shared ID changed.
 	ApplySharedIDs(ctx context.Context, assigned map[domain.WorkItemID]domain.SharedID) ([]SharedIDChange, error)
+	// NextLeaseExpiry returns when the first of the leases still held runs out;
+	// zero: there are none.
+	NextLeaseExpiry(ctx context.Context) (time.Time, error)
 	GetArtifactsByHash(ctx context.Context, contentHash string) ([]domain.Artifact, error)
 }
 

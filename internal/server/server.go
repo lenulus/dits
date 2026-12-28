@@ -31,6 +31,7 @@ type Server struct {
 	engine   *dsync.Engine
 	router   chi.Router
 	pages    *web.Pages
+	changes  *changes
 	logger   *slog.Logger
 	token    string     // required as a bearer token if set; see SetAuthToken
 	syncLock sync.Mutex // serializes sync handlers; SQLite permits one writer
@@ -38,10 +39,11 @@ type Server struct {
 
 func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 	s := &Server{
-		db:     db,
-		blobs:  blobs,
-		engine: dsync.NewEngineWithLogger(db, logger),
-		logger: logger,
+		db:      db,
+		blobs:   blobs,
+		engine:  dsync.NewEngineWithLogger(db, logger),
+		logger:  logger,
+		changes: newChanges(db.NextLeaseExpiry, logger),
 	}
 
 	r := chi.NewRouter()
@@ -69,6 +71,7 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 		r.Get("/work/{id}/evals", s.handleWorkItemEvals)
 		r.Get("/work/{id}/outcomes", s.handleWorkItemOutcomes)
 		r.Get("/events", s.handleListEvents)
+		r.Get("/changes", s.handleChanges)
 		r.Get("/meta", s.handleGetMeta)
 	})
 
@@ -105,10 +108,12 @@ func (s *Server) hasToken(r *http.Request) bool {
 
 func (s *Server) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The channel tells the pages when to look again, so it is theirs too.
 		page := !strings.HasPrefix(r.URL.Path, "/api/")
+		forPages := page || r.URL.Path == "/api/v2/changes"
 		switch {
 		case s.token == "", r.URL.Path == "/api/v1/health", s.hasToken(r):
-		case page && (web.Open(r.URL.Path) || s.pages.Allowed(r)):
+		case page && web.Open(r.URL.Path), forPages && s.pages.Allowed(r):
 		case page:
 			web.SendToSignIn(w, r)
 			return
@@ -128,7 +133,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // HTTPServer returns a server for an address that drops clients which send or
 // read too slowly. Its longest times are for files, on a slow connection.
 func (s *Server) HTTPServer(addr string) *http.Server {
-	return &http.Server{
+	hs := &http.Server{
 		Addr:              addr,
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -137,6 +142,8 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
+	hs.RegisterOnShutdown(s.changes.close)
+	return hs
 }
 
 // The most that a JSON request can hold. A sync can carry a project's history.
@@ -202,6 +209,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, fmt.Sprintf("sync failed: %v", err), status)
 		return
 	}
+	if resp.Changed {
+		s.changes.announce()
+	}
 
 	s.logger.InfoContext(ctx, "sync response",
 		slog.String("actor_id", string(req.ActorID)),
@@ -224,6 +234,9 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 	s.syncLock.Lock()
 	err := s.engine.HandleClaim(ctx, req)
 	s.syncLock.Unlock()
+	if err == nil {
+		s.changes.announce()
+	}
 	s.logger.InfoContext(ctx, "claim", slog.String("actor_id", string(req.ActorID)), slog.Any("refused", err))
 	switch {
 	case errors.Is(err, dsync.ErrClaimStale):

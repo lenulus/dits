@@ -38,7 +38,7 @@ v2 is a **new versioned system**, not an in-place migration of v1 repositories. 
 ## 3. Non-Goals
 
 - Multi-project federation (cross-project references)
-- Real-time event streaming (WebSocket/SSE)
+- Real-time streaming of the events themselves (`GET /api/v2/changes` only says that something changed)
 - Permission/authorization system (RBAC, ACLs)
 - Agent orchestration logic (DITS records coordination state, it does not direct agents)
 - Binary wire protocol
