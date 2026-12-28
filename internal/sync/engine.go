@@ -1,11 +1,13 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 
 	"github.com/lenulus/pf/internal/crypto"
@@ -25,6 +27,7 @@ type Engine struct {
 	db            store.DB
 	logger        *slog.Logger
 	signatureMode string
+	admins        []domain.ActorID // who may change the project's settings
 }
 
 func NewEngine(db store.DB) *Engine {
@@ -42,6 +45,11 @@ func (e *Engine) SetSignatureMode(mode string) {
 
 // HandleSync processes a sync request (server-side).
 func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse, error) {
+	meta, err := e.checkProject(ctx, req.ProjectKey)
+	if err != nil {
+		return nil, err
+	}
+
 	// 0. Register actor if public key provided.
 	if req.ActorID != "" && req.PublicKey != "" {
 		if err := e.registerActor(ctx, req); err != nil {
@@ -84,22 +92,10 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		}
 	}
 
-	// 1b. Accept client meta if it has a higher version.
-	meta, err := e.db.GetCurrentMeta(ctx)
+	// 1b. Accept newer settings from an admin.
+	meta, metaRefused, err := e.updateMeta(ctx, meta, req)
 	if err != nil {
 		return nil, err
-	}
-	if req.Meta != nil {
-		serverVersion := domain.MetaVersion(0)
-		if meta != nil {
-			serverVersion = meta.Version
-		}
-		if req.Meta.Version > serverVersion {
-			if err := e.db.SaveMeta(ctx, req.Meta); err != nil {
-				return nil, fmt.Errorf("saving client meta: %w", err)
-			}
-			meta = req.Meta
-		}
 	}
 
 	// 2. Rematerialize, then assign shared IDs to new work items in creation
@@ -123,7 +119,7 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 			unnumbered = append(unnumbered, wi)
 		}
 	}
-	if meta != nil {
+	if len(unnumbered) > 0 {
 		sort.Slice(unnumbered, func(i, j int) bool {
 			a, b := unnumbered[i], unnumbered[j]
 			if !a.CreatedAt.Equal(b.CreatedAt) {
@@ -169,7 +165,10 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		return nil, fmt.Errorf("loading names: %w", err)
 	}
 
-	if meta != nil && req.MetaVersion < meta.Version {
+	resp.MetaRefused = metaRefused
+	// At the same version, two changes made apart from each other can differ:
+	// then the server's stands.
+	if req.MetaVersion < meta.Version || req.MetaVersion == meta.Version && req.Meta != nil && !sameMeta(req.Meta, meta) {
 		resp.Meta = meta
 	}
 
@@ -178,6 +177,90 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	}
 
 	return resp, nil
+}
+
+// ErrWrongProject means that client and server are for different projects.
+var ErrWrongProject = errors.New("wrong project")
+
+// checkProject returns the server's settings if the request is for its project.
+func (e *Engine) checkProject(ctx context.Context, key string) (*domain.MetaConfig, error) {
+	meta, err := e.db.GetCurrentMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if meta == nil {
+		return nil, errors.New("this server has no project settings")
+	}
+	if key != meta.ProjectKey {
+		return nil, fmt.Errorf("%w: this server is for project %q, not %q", ErrWrongProject, meta.ProjectKey, key)
+	}
+	return meta, nil
+}
+
+// SetAdmins says whose changes to the project's settings to accept. An actor's
+// ID is derived from its key, so nobody else can sign as that actor.
+func (e *Engine) SetAdmins(ids []domain.ActorID) { e.admins = ids }
+
+// updateMeta stores the client's settings if they are newer and an admin signed
+// them. It returns the settings that then hold, and why newer ones were refused.
+func (e *Engine) updateMeta(ctx context.Context, current *domain.MetaConfig, req SyncRequest) (*domain.MetaConfig, string, error) {
+	if req.MetaVersion <= current.Version && (req.Meta == nil || req.Meta.Version <= current.Version) {
+		return current, "", nil
+	}
+	refuse := func(why string) (*domain.MetaConfig, string, error) {
+		e.logger.WarnContext(ctx, "refused new project settings", "actor_id", req.ActorID, "reason", why)
+		return current, why, nil
+	}
+	signed := req.SignedMeta
+	if signed == nil {
+		return refuse("they are not signed; this needs a newer version of dits")
+	}
+	actor, err := crypto.VerifyMeta(signed.Data, signed.PublicKey, signed.Signature)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	if !slices.Contains(e.admins, actor) {
+		return refuse(fmt.Sprintf("you are not an admin of this server; whoever runs it can start it with --admin %s", actor))
+	}
+	var next domain.MetaConfig
+	if err := json.Unmarshal(signed.Data, &next); err != nil {
+		return refuse("they cannot be read")
+	}
+	if next.ProjectKey != current.ProjectKey {
+		return refuse(fmt.Sprintf("they are for project %q", next.ProjectKey))
+	}
+	if next.Version <= current.Version {
+		return current, "", nil
+	}
+	if err := e.db.SaveMeta(ctx, &next); err != nil {
+		return nil, "", fmt.Errorf("saving client meta: %w", err)
+	}
+	e.logger.InfoContext(ctx, "new project settings", "actor_id", actor, "version", next.Version)
+	return &next, "", nil
+}
+
+func sameMeta(a, b *domain.MetaConfig) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return errX == nil && errY == nil && bytes.Equal(x, y)
+}
+
+// SignMeta makes a request carry its settings in a form the server accepts, if
+// they are not those that every project starts with.
+func (r *SyncRequest) SignMeta(id *crypto.Identity) error {
+	if r.Meta == nil || r.Meta.Version <= domain.DefaultMetaConfig("").Version {
+		return nil
+	}
+	data, err := json.Marshal(r.Meta)
+	if err != nil {
+		return err
+	}
+	sig, err := id.SignMeta(data)
+	if err != nil {
+		return err
+	}
+	r.SignedMeta = &SignedMeta{Data: data, PublicKey: id.PublicKey, Signature: sig}
+	return nil
 }
 
 // ApplySync processes a sync response (client-side).
@@ -214,12 +297,18 @@ func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, s
 
 	// 4. Update meta if server sent a newer version.
 	if resp.Meta != nil {
-		localMeta, _ := e.db.GetCurrentMeta(ctx)
+		localMeta, err := e.db.GetCurrentMeta(ctx)
+		if err != nil {
+			return nil, err
+		}
 		localVersion := domain.MetaVersion(0)
 		if localMeta != nil {
 			localVersion = localMeta.Version
+			if resp.Meta.ProjectKey != localMeta.ProjectKey {
+				return nil, fmt.Errorf("%w: the server sent settings for %q", ErrWrongProject, resp.Meta.ProjectKey)
+			}
 		}
-		if resp.Meta.Version > localVersion {
+		if resp.Meta.Version >= localVersion {
 			if err := e.db.SaveMeta(ctx, resp.Meta); err != nil {
 				return nil, fmt.Errorf("saving meta: %w", err)
 			}

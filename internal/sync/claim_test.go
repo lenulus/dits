@@ -34,7 +34,7 @@ func TestHandleClaim(t *testing.T) {
 		return event(by, domain.EventWorkLeased, domain.LeasedPayload{LeaseID: domain.NewLeaseID(), LeaseDurationSec: 60, LeaseExpiresAt: time.Now().Add(time.Minute), Generation: 1}, parents...)
 	}
 	claim := func(by *crypto.Identity, events ...domain.Event) error {
-		return engine.HandleClaim(ctx, dsync.ClaimRequest{ActorID: by.ActorID, PublicKey: by.PublicKey, Events: events})
+		return engine.HandleClaim(ctx, dsync.ClaimRequest{ProjectKey: "TEST", ActorID: by.ActorID, PublicKey: by.PublicKey, Events: events})
 	}
 	forged := lease(alice, item.ID)
 	forged.ActorID = bob.ActorID
@@ -43,6 +43,7 @@ func TestHandleClaim(t *testing.T) {
 	require.ErrorIs(t, claim(bob, lease(bob, "evt_other")), dsync.ErrClaimStale)
 	require.ErrorContains(t, claim(bob, forged), "invalid signature")
 	require.Error(t, claim(bob))
+	require.ErrorIs(t, engine.HandleClaim(ctx, dsync.ClaimRequest{ProjectKey: "OTHER", Events: []domain.Event{lease(bob, item.ID)}}), dsync.ErrWrongProject)
 	require.Error(t, claim(bob, event(bob, domain.EventWorkClosed, domain.ClosedPayload{}, item.ID)), "a claim must not smuggle in other changes")
 	require.Error(t, claim(bob, lease(bob, item.ID), lease(bob, item.ID)), "events must follow each other")
 	wi, err := db.GetWorkItem(ctx, item.WorkItemID)

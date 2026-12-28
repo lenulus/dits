@@ -357,3 +357,11 @@ func TestLeaseNextWaitsForOtherMachines(t *testing.T) {
 		t.Errorf("without a server from the start: %s", out)
 	}
 }
+
+func TestSyncSaysThatSettingsWereRefused(t *testing.T) {
+	p := joined(t, newServer(t, nil).URL)
+	p.ok("meta", "label", "add", "urgent")
+	if out := p.ok("sync"); !strings.Contains(out, "Not sent: the project settings") || !strings.Contains(out, "--admin actor_") {
+		t.Errorf("sync: %s", out)
+	}
+}

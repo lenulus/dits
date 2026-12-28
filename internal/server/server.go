@@ -77,6 +77,9 @@ func (s *Server) SetSignatureMode(mode string) {
 	s.engine.SetSignatureMode(mode)
 }
 
+// SetAdmins says whose changes to the project's settings to accept.
+func (s *Server) SetAdmins(ids []domain.ActorID) { s.engine.SetAdmins(ids) }
+
 // SetAuthToken makes every endpoint except health require "Authorization: Bearer
 // <token>". An empty token leaves the server open. Call it before serving.
 func (s *Server) SetAuthToken(token string) {
@@ -143,7 +146,11 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 			slog.String("actor_id", string(req.ActorID)),
 			slog.Any("err", err),
 		)
-		s.jsonError(w, fmt.Sprintf("sync failed: %v", err), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if errors.Is(err, dsync.ErrWrongProject) {
+			status = http.StatusForbidden
+		}
+		s.jsonError(w, fmt.Sprintf("sync failed: %v", err), status)
 		return
 	}
 

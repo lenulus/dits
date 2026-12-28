@@ -58,7 +58,7 @@ var syncCmd = &cobra.Command{
 			}
 			return printJSON(map[string]any{
 				"pushed": res.Pushed, "pulled": res.Pulled, "new_shared_ids": res.NewSharedIDs, "received": received, "waiting_on_you": waiting, "renumbered": renumbered,
-				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded,
+				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded, "meta_refused": res.MetaRefused,
 			})
 		}
 		fmt.Printf("  Pushed %d events\n", res.Pushed)
@@ -68,6 +68,9 @@ var syncCmd = &cobra.Command{
 		}
 		for _, c := range res.Renumbered {
 			fmt.Printf("  Renumbered %s -> %s: %s\n", c.Old, c.New, c.Title)
+		}
+		if res.MetaRefused != "" {
+			fmt.Printf("  Not sent: the project settings changed here (dits meta), so others do not get them: %s\n", res.MetaRefused)
 		}
 		if res.BlobsUploaded > 0 {
 			fmt.Printf("  Uploaded %d blobs\n", res.BlobsUploaded)

@@ -171,7 +171,7 @@ Note: All commands are under `dits work`.
 Start the server:
 
 ```bash
-dits-server --project DEMO --addr :8484 &
+dits-server --project DEMO --addr :8484 &   # add --admin <actor ID> to share changes made with dits meta
 ```
 
 From the client:

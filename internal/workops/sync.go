@@ -31,6 +31,8 @@ type SyncResult struct {
 	Received        []domain.WorkItemID `json:"-"`
 	BlobsUploaded   int                 `json:"blobs_uploaded"`
 	BlobsDownloaded int                 `json:"blobs_downloaded"`
+	// MetaRefused says why the server did not take the project settings here.
+	MetaRefused string `json:"meta_refused,omitempty"`
 }
 
 // Sync runs one push/pull cycle against the configured (or supplied) remote.
@@ -68,6 +70,9 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 	if proj.Main != nil {
 		req.ActorID = proj.Main.ActorID
 		req.PublicKey = proj.Main.PublicKey
+		if err := req.SignMeta(proj.Main); err != nil {
+			return nil, fmt.Errorf("signing the project settings: %w", err)
+		}
 	}
 
 	token, err := proj.RemoteToken(serverURL)
@@ -95,6 +100,8 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 		ServerURL: serverURL,
 		Pushed:    len(req.Events),
 		Pulled:    len(resp.Events),
+
+		MetaRefused: resp.MetaRefused,
 	}
 	for _, e := range resp.Events {
 		if e.WorkItemID != "" && !slices.Contains(result.Received, e.WorkItemID) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lenulus/pf/internal/blob"
+	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/logging"
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/server"
@@ -22,6 +23,10 @@ func startServer(t *testing.T, token string) string {
 	dir := t.TempDir()
 	db, err := sqlite.Open(filepath.Join(dir, "server.db"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	meta := domain.DefaultMetaConfig("WTEST")
+	if err := db.SaveMeta(context.Background(), &meta); err != nil {
 		t.Fatal(err)
 	}
 	blobs, err := blob.NewFSStore(filepath.Join(dir, "blobs"))

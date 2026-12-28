@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -46,6 +47,14 @@ func main() {
 	blobDir := flag.String("blobs", "./blobs", "blob storage directory")
 	projectKey := flag.String("project", "", "project key (required)")
 	signatureMode := flag.String("signature-mode", "warn", "signature enforcement: warn, reject, or ignore")
+	var admins []domain.ActorID
+	flag.Func("admin", "actor ID that may change the project's settings with dits meta (see: dits identity show); repeat it for more (default: nobody)", func(id string) error {
+		if !strings.HasPrefix(id, "actor_") {
+			return errors.New("give an actor ID, such as actor_0123456789abcdef")
+		}
+		admins = append(admins, domain.ActorID(id))
+		return nil
+	})
 	tokenFile := flag.String("token-file", "", "file holding an access token clients must present (default: $"+tokenEnv+"; neither: no token required)")
 	logLevel := flag.String("log-level", "info", "log level: error, warn, info, debug, trace")
 	logFormat := flag.String("log-format", "text", "log format: text or json")
@@ -95,6 +104,9 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Info("initialized meta config", "project", *projectKey)
+	} else if meta.ProjectKey != *projectKey {
+		logger.Error("this database is for another project", "database", *dbPath, "its_project", meta.ProjectKey, "project", *projectKey)
+		os.Exit(1)
 	}
 
 	blobs, err := blob.NewFSStore(*blobDir)
@@ -106,6 +118,7 @@ func main() {
 	srv := server.New(db, blobs, logger)
 	srv.SetSignatureMode(*signatureMode)
 	srv.SetAuthToken(token)
+	srv.SetAdmins(admins)
 	httpSrv := &http.Server{
 		Addr:    *addr,
 		Handler: srv,

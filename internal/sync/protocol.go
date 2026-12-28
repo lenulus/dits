@@ -13,6 +13,16 @@ type SyncRequest struct {
 	ActorID     domain.ActorID     `json:"actor_id,omitempty"`
 	PublicKey   string             `json:"public_key,omitempty"`
 	Names       []domain.ActorName `json:"actor_names,omitempty"`
+	// SignedMeta is Meta again, if it is not what every project starts with. The
+	// server takes new settings only from here.
+	SignedMeta *SignedMeta `json:"signed_meta,omitempty"`
+}
+
+// SignedMeta is a project's settings, signed by who sends them.
+type SignedMeta struct {
+	Data      []byte `json:"data"` // a MetaConfig as JSON
+	PublicKey string `json:"public_key"`
+	Signature []byte `json:"signature"`
 }
 
 // SyncResponse is returned by the server to the client.
@@ -22,4 +32,6 @@ type SyncResponse struct {
 	Heads     []domain.EventID                      `json:"heads"`
 	Meta      *domain.MetaConfig                    `json:"meta,omitempty"`
 	Names     []domain.ActorName                    `json:"actor_names,omitempty"`
+	// MetaRefused says why the server did not take the client's newer settings.
+	MetaRefused string `json:"meta_refused,omitempty"`
 }

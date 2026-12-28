@@ -462,6 +462,10 @@ dits meta workflow show [slug]
 dits meta workflow list
 ```
 
+### Sharing changes to the settings
+
+If the project has a server, it accepts changed settings only from its admins, whom whoever runs it names with `--admin`. `dits sync` signs and sends the change, and everyone else gets it when they sync. If the server refuses it, `dits sync` says why; the change then holds only on this machine, until an admin makes a later one. If two people change the settings at the same time, the change that reaches the server first stands.
+
 ---
 
 ## dits identity
@@ -499,6 +503,7 @@ dits-server [flags]
 | `--db` | `dits-server.db` | SQLite database path |
 | `--blobs` | `./blobs` | Blob storage directory |
 | `--project` | (required) | Project key |
+| `--admin` | (nobody) | Actor ID whose changes to the project settings (`dits meta`) the server accepts and passes on; `dits identity show` prints it. Repeat the flag for more |
 | `--signature-mode` | `warn` | `warn` logs events whose signature can't be verified, `reject` refuses them, `ignore` doesn't check |
 | `--token-file` | (none) | File holding an access token that clients must present. The `DITS_SERVER_TOKEN` environment variable works too. With neither, anyone who can reach the server can use it |
 

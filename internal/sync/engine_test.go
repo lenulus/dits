@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lenulus/pf/internal/crypto"
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
 	"github.com/lenulus/pf/internal/store/sqlite"
@@ -276,36 +277,60 @@ func TestSync_ConcurrentEditsConverge(t *testing.T) {
 
 func TestSync_MetaPropagation(t *testing.T) {
 	ctx := context.Background()
-	serverDB := setupDB(t, "server")
-	clientDB := setupDB(t, "client")
+	server := setupDB(t, "server")
+	engine := dsync.NewEngine(server)
+	admin, other := newIdentity(t), newIdentity(t)
+	engine.SetAdmins([]domain.ActorID{admin.ActorID})
 
-	serverEngine := dsync.NewEngine(serverDB)
-	clientEngine := dsync.NewEngine(clientDB)
+	// change adds a label on a client and syncs. It returns why it was refused.
+	change := func(db *sqlite.Store, by *crypto.Identity, label string, edit func(*dsync.SyncRequest)) string {
+		t.Helper()
+		if label != "" {
+			meta, err := db.GetCurrentMeta(ctx)
+			require.NoError(t, err)
+			require.NoError(t, meta.AddLabel(domain.Label{Slug: label, Name: label}))
+			require.NoError(t, db.SaveMeta(ctx, meta))
+		}
+		req, err := dsync.NewEngine(db).BuildSyncRequest(ctx, "c", "TEST", "server")
+		require.NoError(t, err)
+		require.NoError(t, req.SignMeta(by))
+		if edit != nil {
+			edit(req)
+		}
+		resp, err := engine.HandleSync(ctx, *req)
+		require.NoError(t, err)
+		require.NoError(t, dsync.NewEngine(db).ApplySync(ctx, resp, "server"))
+		return resp.MetaRefused
+	}
+	has := func(db *sqlite.Store, label string) bool {
+		meta, err := db.GetCurrentMeta(ctx)
+		require.NoError(t, err)
+		return meta.HasLabel(label)
+	}
 
-	clientNode := domain.NodeID("client-1")
-	serverNode := domain.NodeID("server")
+	a, b := setupDB(t, "a"), setupDB(t, "b")
+	assert.Empty(t, change(a, admin, "", nil))
+	assert.Contains(t, change(b, other, "mine", nil), "--admin "+string(other.ActorID))
+	assert.Contains(t, change(a, admin, "urgent", func(r *dsync.SyncRequest) { r.SignedMeta = nil }), "not signed")
+	assert.Contains(t, change(a, admin, "", func(r *dsync.SyncRequest) { r.SignedMeta.Data[20] ^= 1 }), "invalid signature")
+	assert.Contains(t, change(a, admin, "", func(r *dsync.SyncRequest) {
+		meta := *r.Meta
+		meta.ProjectKey = "HIJACKED"
+		r.Meta = &meta
+		require.NoError(t, r.SignMeta(admin))
+	}), "HIJACKED")
+	assert.False(t, has(server, "mine") || has(server, "urgent"), "refused settings were stored")
 
-	// Client adds a label (bumps meta version).
-	meta, _ := clientDB.GetCurrentMeta(ctx)
-	meta.Labels = append(meta.Labels, domain.Label{Slug: "urgent", Name: "Urgent"})
-	meta.Version = 2
-	require.NoError(t, clientDB.SaveMeta(ctx, meta))
+	assert.Empty(t, change(a, admin, "", nil))
+	assert.True(t, has(server, "urgent"))
 
-	// Sync: client pushes newer meta.
-	req, err := clientEngine.BuildSyncRequest(ctx, clientNode, "TEST", serverNode)
-	require.NoError(t, err)
-	require.NotNil(t, req.Meta)
-	assert.Equal(t, domain.MetaVersion(2), req.Meta.Version)
+	// b made another change at the same version: the server's stands.
+	assert.Empty(t, change(b, other, "", nil))
+	assert.True(t, has(b, "urgent"))
+	assert.False(t, has(b, "mine"))
 
-	resp, err := serverEngine.HandleSync(ctx, *req)
-	require.NoError(t, err)
-	require.NoError(t, clientEngine.ApplySync(ctx, resp, serverNode))
-
-	// Server should now have the label.
-	serverMeta, _ := serverDB.GetCurrentMeta(ctx)
-	require.NotNil(t, serverMeta)
-	assert.Equal(t, domain.MetaVersion(2), serverMeta.Version)
-	assert.True(t, serverMeta.HasLabel("urgent"))
+	_, err := engine.HandleSync(ctx, dsync.SyncRequest{NodeID: "c", ProjectKey: "OTHER"})
+	require.ErrorIs(t, err, dsync.ErrWrongProject)
 }
 
 func TestSync_SharedIDPropagation(t *testing.T) {

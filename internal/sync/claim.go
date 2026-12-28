@@ -38,6 +38,9 @@ func (e *Engine) HandleClaim(ctx context.Context, req ClaimRequest) error {
 	if len(req.Events) == 0 {
 		return errors.New("a claim needs events")
 	}
+	if _, err := e.checkProject(ctx, req.ProjectKey); err != nil {
+		return err
+	}
 	id := req.Events[0].WorkItemID
 	leases := false
 	for _, evt := range req.Events {
