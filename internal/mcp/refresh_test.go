@@ -89,6 +89,15 @@ func TestShowingItemsSyncsFirst(t *testing.T) {
 	require.Contains(t, out, "The item is closed.")
 	require.NotContains(t, out, "can see this now")
 	require.Contains(t, out, "others do not see it yet")
+
+	// Do not send an agent home because the server is down.
+	call("dits_work_lease", map[string]any{"id": "ACME-3", "offline": true})
+	call("dits_work_complete", map[string]any{"id": "ACME-3"})
+	for _, args := range []map[string]any{nil, {"ready": true}} {
+		out = call("dits_work_list", args)
+		require.Contains(t, out, "there may be some: the server could not be reached")
+		require.NotContains(t, out, "All done")
+	}
 }
 
 // The server may grant a lease just as the caller gives up.

@@ -587,10 +587,10 @@ func inbox(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (an
 
 // whyNone explains an empty list: agents could not tell whether to wait for
 // work or whether all was done. found is what there is before leaving out what
-// is not ready.
-func whyNone(q *domain.Queue, found []domain.WorkItem, filter store.WorkItemFilter) string {
+// is not ready. If it is not fresh, others may have added work since.
+func whyNone(q *domain.Queue, found []domain.WorkItem, filter store.WorkItemFilter, fresh bool) string {
 	all := q.Items()
-	if len(all) == 0 {
+	if len(all) == 0 && fresh {
 		return "There are no items yet. Add one with dits_work_create."
 	}
 	if filter.Status != "" || filter.ClaimedBy != "" || filter.Blocked != nil {
@@ -600,11 +600,14 @@ func whyNone(q *domain.Queue, found []domain.WorkItem, filter store.WorkItemFilt
 	if errors.As(why, new(*workops.NothingFreeError)) {
 		return fmt.Sprintf("There is unfinished work, but %v. See who and what without ready. To wait for an item, use dits_work_lease with next and wait.", why)
 	}
+	if !fresh {
+		return "No unfinished work is known here, but there may be some: the server could not be reached. Try again later."
+	}
 	return fmt.Sprintf("All done: %v. include_closed shows what was finished.", why)
 }
 
 func listItems(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
-	w.Refresh(ctx)
+	fresh := w.Refresh(ctx)
 	filter := store.WorkItemFilter{Status: req.GetString("status", ""), Kind: req.GetString("kind", "")}
 	if by := req.GetString("claimed_by", ""); by != "" {
 		actor, err := w.FindActor(ctx, by)
@@ -635,7 +638,7 @@ func listItems(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest)
 	}
 	res, err := jsonResult(workops.ItemRows(q, items, who))
 	if err == nil && len(items) == 0 {
-		res.Content = append(res.Content, mcp.NewTextContent(whyNone(q, found, filter)))
+		res.Content = append(res.Content, mcp.NewTextContent(whyNone(q, found, filter, fresh)))
 	}
 	return res, err
 }
