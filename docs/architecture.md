@@ -237,7 +237,7 @@ Blob transfer happens after event sync:
 
 ### Signing
 
-Every event is signed before storage. The signature covers canonical JSON of the event (all fields except `signature`, sorted keys, no extra whitespace, includes `emitted_by` if present).
+Every event is signed before storage. The signature covers canonical JSON of the event and the project key; see the [specification](spec.md), section 10.2.
 
 ### Verification
 

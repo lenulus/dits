@@ -17,7 +17,7 @@ func signedBy(t *testing.T, id *crypto.Identity, e domain.Event) domain.Event {
 	e.ActorID = id.ActorID
 	key, err := id.PrivKey()
 	require.NoError(t, err)
-	require.NoError(t, crypto.SignEvent(&e, key))
+	require.NoError(t, crypto.SignEvent(&e, "TEST", key))
 	return e
 }
 

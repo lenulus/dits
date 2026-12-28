@@ -26,7 +26,7 @@ func signedEvent(t *testing.T, actor domain.ActorID, signer *crypto.Identity) do
 	e := createWorkItemEvent(domain.NewWorkItemID(), "x", actor, time.Now().UTC())
 	key, err := signer.PrivKey()
 	require.NoError(t, err)
-	require.NoError(t, crypto.SignEvent(&e, key))
+	require.NoError(t, crypto.SignEvent(&e, "TEST", key))
 	return e
 }
 
@@ -174,4 +174,16 @@ func TestSync_NamesRegisterKeys(t *testing.T) {
 	req.Names = []domain.ActorName{name}
 	_, err = engine.HandleSync(ctx, req)
 	require.NoError(t, err)
+}
+
+func TestEventsOfAnotherProjectAreRefused(t *testing.T) {
+	alice := newIdentity(t)
+	e := createWorkItemEvent(domain.NewWorkItemID(), "x", alice.ActorID, time.Now().UTC())
+	key, err := alice.PrivKey()
+	require.NoError(t, err)
+	require.NoError(t, crypto.SignEvent(&e, "OTHER", key))
+	engine := dsync.NewEngine(setupDB(t, "server"))
+	engine.SetSignatureMode(dsync.SignatureModeReject)
+	_, err = engine.HandleSync(context.Background(), push(alice.ActorID, alice.PublicKey, e))
+	require.ErrorIs(t, err, dsync.ErrForged)
 }

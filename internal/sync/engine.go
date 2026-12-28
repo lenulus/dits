@@ -334,9 +334,13 @@ func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, s
 // for example from before events were signed. But a signature that is there and
 // wrong means that someone changed the event, or wrote it in another's name.
 func (e *Engine) checkPulled(ctx context.Context, events []domain.Event) (unverified int, err error) {
+	project, err := e.projectKey(ctx)
+	if err != nil {
+		return 0, err
+	}
 	for i := range events {
 		evt := &events[i]
-		err := e.verifyEventSignature(ctx, evt)
+		err := e.verifyEventSignature(ctx, project, evt)
 		if err == nil {
 			continue
 		}
@@ -676,9 +680,13 @@ func keyMatchesActor(publicKey string, actorID domain.ActorID) bool {
 // In reject mode, the first event that can't be verified fails the sync, whatever
 // the reason. In warn mode, problems are only logged.
 func (e *Engine) verifyEventSignatures(ctx context.Context, events []domain.Event) error {
+	project, err := e.projectKey(ctx)
+	if err != nil {
+		return err
+	}
 	for i := range events {
 		evt := &events[i]
-		err := e.verifyEventSignature(ctx, evt)
+		err := e.verifyEventSignature(ctx, project, evt)
 		if err == nil {
 			e.logger.Debug("signature verified", "event_id", evt.ID)
 			continue
@@ -701,7 +709,16 @@ var (
 	errUnknownActor = errors.New("no public key registered; the actor must sync with this server first")
 )
 
-func (e *Engine) verifyEventSignature(ctx context.Context, evt *domain.Event) error {
+// projectKey returns the key of the project, which signatures cover.
+func (e *Engine) projectKey(ctx context.Context) (string, error) {
+	meta, err := e.db.GetCurrentMeta(ctx)
+	if err != nil || meta == nil {
+		return "", err
+	}
+	return meta.ProjectKey, nil
+}
+
+func (e *Engine) verifyEventSignature(ctx context.Context, project string, evt *domain.Event) error {
 	if len(evt.Signature) == 0 {
 		return errUnsigned
 	}
@@ -716,7 +733,7 @@ func (e *Engine) verifyEventSignature(ctx context.Context, evt *domain.Event) er
 	if err != nil {
 		return err
 	}
-	valid, err := crypto.VerifyEvent(evt, key)
+	valid, err := crypto.VerifyEvent(evt, project, key)
 	if err != nil {
 		return err
 	}

@@ -79,7 +79,7 @@ curl -X POST http://localhost:8484/api/v1/sync \
 
 ### POST /api/v1/claim
 
-Asks for a lease on a work item, which at most one of several clients gets. See the [specification](spec.md), section 8.6.
+Asks for a lease on a work item, which at most one of several clients gets. See the [specification](spec.md), section 8.7.
 
 ---
 

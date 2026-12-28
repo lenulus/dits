@@ -524,9 +524,13 @@ After event sync:
 
 Ed25519. Keypair generated on `dits init`.
 
-### 10.2 Canonical JSON
+### 10.2 What Is Signed
 
-Signature covers canonical JSON of the event: all fields except `signature`, sorted keys, no extra whitespace. Includes `emitted_by` if present. Timestamp formatted as `2006-01-02T15:04:05.999999999Z`.
+A signature is the byte `2` followed by the 64-byte Ed25519 signature of `dits event v2\n` and then the canonical JSON of the event: all fields except `signature`, and the `project_key`. `emitted_by` is included if present. Canonical means sorted keys at every level, no extra whitespace, `<`, `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`, and numbers as written; an object can't have the same key twice. `parent_event_ids` is sorted and never null. The timestamp is formatted as `2006-01-02T15:04:05.999999999Z`, without trailing zeros.
+
+Signatures of 64 bytes, from earlier versions, are still accepted. They don't cover the project, so an old event could be copied to another project in which the same key is used, and they depend on the exact text of the payload.
+
+Versions of dits that only know those can't verify new signatures. Update the server first, then all clients.
 
 ### 10.3 Verification
 

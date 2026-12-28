@@ -27,7 +27,7 @@ func TestHandleClaim(t *testing.T) {
 			ActorID: by.ActorID, Timestamp: time.Now().UTC(), Payload: domain.MustMarshalPayload(payload)}
 		key, err := by.PrivKey()
 		require.NoError(t, err)
-		require.NoError(t, crypto.SignEvent(&e, key))
+		require.NoError(t, crypto.SignEvent(&e, "TEST", key))
 		return e
 	}
 	lease := func(by *crypto.Identity, parents ...domain.EventID) domain.Event {

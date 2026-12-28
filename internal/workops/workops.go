@@ -127,7 +127,7 @@ func (w *WorkOps) LoadMeta(ctx context.Context) (*domain.MetaConfig, error) {
 // SignEvent signs the event in place if the project has a private key.
 func (w *WorkOps) SignEvent(e *domain.Event) error {
 	if k := w.Proj.PrivKey(); k != nil {
-		return crypto.SignEvent(e, k)
+		return crypto.SignEvent(e, w.Proj.Config.ProjectKey, k)
 	}
 	return nil
 }
