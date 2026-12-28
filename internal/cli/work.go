@@ -133,7 +133,7 @@ var workReadyCmd = &cobra.Command{
 	Use:   "ready",
 	Short: "List the items you can pick up now, most important first",
 	Long: "List the items you can pick up now, in the order to do them: highest priority first, then those that hold up others, then oldest. An item counts as urgent as the most urgent one it holds up. Left out are items that are blocked, leased, " +
-		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.",
+		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.\n\nEach item comes with its description and what else is known about it, so you can choose and start without opening them all.",
 	SuggestFor: []string{"next", "available", "todo"},
 	Args:       cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -154,7 +154,11 @@ var workReadyCmd = &cobra.Command{
 			return err
 		}
 		ready := q.Ready(items)
-		if limit > 0 && limit < len(ready) {
+		found := len(ready)
+		if !cmd.Flags().Changed("limit") && !jsonOutput(cmd) {
+			limit = 10 // enough to choose from; a program gets all, as it sees no note
+		}
+		if limit > 0 && limit < found {
 			ready = ready[:limit]
 		}
 		empty := "Nothing is ready, but there is unfinished work. See what it waits for with: dits work list"
@@ -164,7 +168,10 @@ var workReadyCmd = &cobra.Command{
 				empty = noneOpen(q)
 			}
 		}
-		return printItems(cmd, w, q, ready, empty)
+		if jsonOutput(cmd) || found == 0 {
+			return printItems(cmd, w, q, ready, empty)
+		}
+		return printReady(ctx, w, q, items, ready, found)
 	},
 }
 
@@ -210,9 +217,13 @@ func printItems(cmd *cobra.Command, w *workops.WorkOps, q *domain.Queue, items [
 		if note != "" {
 			note = "  (" + note + ")"
 		}
-		fmt.Printf("%-10s %-13s %-11s %-8s  %s%s\n", workItemDisplayID(wi), wi.Kind, wi.Status, wi.Priority, wi.Title, note)
+		printItem(wi, note)
 	}
 	return nil
+}
+
+func printItem(wi *domain.WorkItem, note string) {
+	fmt.Printf("%-10s %-13s %-11s %-8s  %s%s\n", workItemDisplayID(wi), wi.Kind, wi.Status, wi.Priority, wi.Title, note)
 }
 
 var workShowCmd = &cobra.Command{
@@ -721,7 +732,7 @@ func init() {
 	textArg(workCreateCmd, "title", 0)
 
 	workReadyCmd.Flags().StringP("kind", "k", "", "Filter by kind")
-	workReadyCmd.Flags().IntP("limit", "n", 0, "List at most this many (0: all)")
+	workReadyCmd.Flags().IntP("limit", "n", 0, "List at most this many; 0 lists all (default 10, or all with --json)")
 
 	workListCmd.Flags().StringP("status", "s", "", "Filter by status")
 	workListCmd.Flags().StringP("kind", "k", "", "Filter by kind")

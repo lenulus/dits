@@ -88,7 +88,7 @@ Lists the items you can pick up now, in the order to do them: highest priority f
 - waiting for an unfinished item they depend on or are blocked by
 - parents of unfinished items
 
-`dits work list` shows why an item is not ready.
+Each item comes with its description, shortened if it is long, and a note of what else `dits work show` has on it, such as comments or earlier attempts. The end says how many items are not ready; `dits work list` shows why. At most 10 items are listed unless you give `--limit` (`0`: all); `--json` lists all by default.
 
 ### dits work inbox
 

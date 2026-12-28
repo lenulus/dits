@@ -246,7 +246,7 @@ func TestReady(t *testing.T) {
 	p.ok("work", "close", "ACME-3")
 	ready("ACME-4 ACME-5")
 	ready("ACME-5", "-k", "plan")
-	if n := strings.Count(p.ok("work", "ready", "-n", "1"), "\n"); n != 1 {
+	if n := strings.Count(p.ok("work", "ready", "-n", "1"), "ACME-"); n != 1 {
 		t.Errorf("-n 1 listed %d", n)
 	}
 	p.ok("work", "lease-release", "ACME-1")
@@ -328,7 +328,7 @@ func TestPlanningAndOrder(t *testing.T) {
 
 	ready := p.ok("work", "ready")
 	// ACME-2 is low, but holds up a critical item.
-	if a, b := strings.Index(ready, "ACME-2"), strings.Index(ready, "ACME-4"); a < 0 || b < a || strings.Count(ready, "\n") != 2 {
+	if a, b := strings.Index(ready, "ACME-2"), strings.Index(ready, "ACME-4"); a < 0 || b < a || strings.Count(ready, "ACME-") != 2 {
 		t.Errorf("ready:\n%s", ready)
 	}
 	if out := p.ok("work", "list"); !strings.Contains(out, "Table  (waits for ACME-2)") {
@@ -616,5 +616,38 @@ func TestCompleteFinishesTheItem(t *testing.T) {
 	}
 	if out := p.ok("work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
 		t.Errorf("inbox: %s", out)
+	}
+}
+
+// Agents opened every item before choosing one, because ready gave only titles.
+func TestReadySaysEnoughToStart(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "First", "--body", "Do this\nand that", "--priority", "critical")
+	p.ok("work", "comment", "ACME-1", "careful")
+	p.ok("work", "create", "Second", "--depends-on", "ACME-1")
+	p.ok("work", "create", "Third")
+	p.ok("work", "lease", "ACME-3")
+	out := p.ok("work", "ready")
+	for _, want := range []string{"      Do this\n      and that\n", "More in dits work show ACME-1: 1 comment\n", "Not ready: 1 leased, 1 waiting"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	p.ok("work", "create", "Long", "--body", strings.Repeat("wörd ", 500), "--priority", "high")
+	if out := p.ok("work", "ready"); len(out) > 1500 || !strings.Contains(out, "wörd …") || !strings.Contains(out, "dits work show ACME-4: the full description\n") {
+		t.Errorf("long description:\n%s", out)
+	}
+	for range 10 {
+		p.ok("work", "create", "More")
+	}
+	if out := p.ok("work", "ready"); !strings.Contains(out, "\n2 more ready") {
+		t.Errorf("no limit:\n%s", out)
+	}
+	if out := p.ok("work", "ready", "-n", "0"); strings.Contains(out, "more ready") {
+		t.Errorf("-n 0 left some out:\n%s", out)
+	}
+	var items []any
+	if err := json.Unmarshal([]byte(p.ok("work", "ready", "--json")), &items); err != nil || len(items) != 12 {
+		t.Errorf("json: %v, %d items", err, len(items))
 	}
 }
