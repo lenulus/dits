@@ -41,6 +41,7 @@ func openWorkOps() (*workops.WorkOps, error) {
 	}
 	w.SetLogger(cliLogger)
 	w.OnNotice = func(msg string) { fmt.Fprintln(os.Stderr, "Note: "+msg) }
+	w.OnWait = func(d time.Duration) { w.OnNotice(fmt.Sprintf("Nothing is free yet; waiting for up to %s.", d)) }
 	return w, nil
 }
 

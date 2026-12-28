@@ -3,11 +3,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lenulus/dits/internal/project"
 	mcpgo "github.com/mark3labs/mcp-go/client"
@@ -166,4 +168,62 @@ func TestDocsNameToolsThatExist(t *testing.T) {
 			t.Errorf("the README does not list %s", n)
 		}
 	}
+}
+
+func TestLeaseWaits(t *testing.T) {
+	leaseWait = time.Second
+	t.Cleanup(func() { leaseWait = 45 * time.Second })
+	root := newProject(t)
+	ann, annFails := agentTools(t, root, "ann")
+	bob, bobFails := agentTools(t, root, "bob")
+	next := args{"next": true, "wait": true}
+
+	assert.Contains(t, bobFails("dits_work_lease", next), "no unfinished work")
+	ann("dits_work_create", args{"title": "A"})
+	ann("dits_work_create", args{"title": "B", "depends_on": []string{"TEST-1"}})
+	ann("dits_work_lease", args{"next": true})
+	assert.Contains(t, bobFails("dits_work_lease", args{"next": true}), "set wait")
+	assert.Contains(t, bobFails("dits_work_lease", next), "waited 1s, but nothing is free now")
+	assert.Contains(t, annFails("dits_work_lease", args{"id": "TEST-2", "wait": true}), "wait does not apply")
+
+	leaseWait = 30 * time.Second
+	got := make(chan string)
+	go func() { got <- bob("dits_work_lease", next) }()
+	time.Sleep(300 * time.Millisecond)
+	ann("dits_work_complete", args{"id": "TEST-1"})
+	select {
+	case out := <-got:
+		assert.Contains(t, out, `"SharedID":"TEST-2"`)
+	case <-time.After(15 * time.Second):
+		t.Fatal("still waiting after the item became free")
+	}
+}
+
+// An item leased for a client that is gone would be stuck until the lease ends.
+func TestWaitingEndsWithTheClient(t *testing.T) {
+	root := newProject(t)
+	ann, _ := agentTools(t, root, "ann")
+	ann("dits_work_create", args{"title": "A"})
+	ann("dits_work_lease", args{"id": "TEST-1"})
+
+	in, client := io.Pipe()
+	done := make(chan error)
+	go func() { done <- serve(context.Background(), Config{ProjectRoot: root, Agent: "bob"}, in, io.Discard) }()
+	for _, msg := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"x","version":"0"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dits_work_lease","arguments":{"next":true,"wait":true}}}`,
+	} {
+		_, err := io.WriteString(client, msg+"\n")
+		require.NoError(t, err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	client.Close()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server still waits for work, for nobody")
+	}
+	ann("dits_work_lease", args{"id": "TEST-1", "action": "release"})
+	assert.NotContains(t, ann("dits_work_show", args{"id": "TEST-1"}), `"LeaseHolder":"`)
 }

@@ -9,10 +9,15 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 
 	"github.com/lenulus/dits/internal/logging"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -37,6 +42,10 @@ type Config struct {
 	// call by default; DEBUG/TRACE for redacted/full request payloads).
 	// Defaults to a no-op logger when nil.
 	Logger *slog.Logger
+
+	// gone is closed when the client has disconnected. Calls still finish then,
+	// but there is no point in waiting for work.
+	gone <-chan struct{}
 }
 
 func (c Config) logger() *slog.Logger {
@@ -71,7 +80,33 @@ func NewServer(cfg Config) *server.MCPServer {
 
 // Serve runs the server over stdio. Blocks until EOF or error.
 func Serve(cfg Config) error {
-	return server.ServeStdio(NewServer(cfg))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	return serve(ctx, cfg, os.Stdin, os.Stdout)
+}
+
+func serve(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
+	gone := make(chan struct{})
+	cfg.gone = gone
+	s := server.NewStdioServer(NewServer(cfg))
+	// Subagents share one server. Those that wait must not keep others from
+	// working, as they would with the usual 5 calls at a time.
+	server.WithWorkerPoolSize(50)(s)
+	return s.Listen(ctx, &watchedReader{in: in, ended: sync.OnceFunc(func() { close(gone) })}, out)
+}
+
+// watchedReader tells when there is nothing more to read.
+type watchedReader struct {
+	in    io.Reader
+	ended func()
+}
+
+func (r *watchedReader) Read(p []byte) (int, error) {
+	n, err := r.in.Read(p)
+	if err != nil {
+		r.ended()
+	}
+	return n, err
 }
 
 // --- helpers for tool construction ---

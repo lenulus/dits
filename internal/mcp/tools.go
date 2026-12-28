@@ -49,7 +49,7 @@ func redactedArgs(args map[string]any) map[string]any {
 		"subject": true, "subject_kind": true, "rubric_ref": true,
 		"eval_ref": true, "type": true, "title": true,
 		"server": true, "claimed_by": true, "blocked": true,
-		"include_closed": true, "ready": true, "next": true, "retryable": true,
+		"include_closed": true, "ready": true, "next": true, "wait": true, "retryable": true,
 		"progress": true, "confidence": true, "duration_secs": true,
 		"ref": true, "action": true, "assign": true, "decision": true,
 		"priority": true, "role": true, "reopen": true, "keep_open": true,
@@ -342,9 +342,12 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	// ---------- Doing work ----------
 
 	tool("dits_work_lease", "Claim a work item of any kind, so nobody else works on it, until LeaseExpiresAt. Do this before working on it. If an attempt of yours was interrupted, it goes on: do not start again. Give id or next. Also renews or releases a lease of yours.",
-		lease,
+		func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
+			return lease(ctx, w, req, cfg.gone)
+		},
 		str("id", "Work item to lease"),
 		mcp.WithBoolean("next", mcp.Description("Lease the item you should do next: your own interrupted or assigned work, else the most important one that is free. Agents that ask at once get different items")),
+		mcp.WithBoolean("wait", mcp.Description("With next: if nothing is free yet, wait up to 45 seconds for an item. Call again to go on waiting; do not sleep or poll. Returns at once if all work is finished")),
 		str("kind", "With next: only items of this kind"),
 		mcp.WithBoolean("offline", mcp.Description("Lease without asking the server, if it cannot be reached; someone else may then do the same work")),
 		str("action", "renew: extend your lease, before it expires and before any step that may outlast it; never shortens it. release: give it up early; completing or closing an item does this by itself", mcp.Enum("lease", "renew", "release"), mcp.DefaultString("lease")),
@@ -633,7 +636,11 @@ func showProject(ctx context.Context, w *workops.WorkOps, req mcp.CallToolReques
 	}, nil
 }
 
-func lease(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
+// leaseWait is how long a call waits for work. Clients commonly give up on a
+// call after 60 seconds.
+var leaseWait = 45 * time.Second
+
+func lease(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest, gone <-chan struct{}) (any, error) {
 	next := req.GetBool("next", false)
 	take := choice{"id", "next offline", func(ctx context.Context, w *workops.WorkOps, id domain.WorkItemID, req mcp.CallToolRequest) (any, error) {
 		return w.Lease(ctx, id, req.GetBool("offline", false))
@@ -642,8 +649,29 @@ func lease(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (an
 		if req.GetString("id", "") != "" {
 			return nil, errors.New("give either id or next, not both")
 		}
-		take = choice{"", "next kind offline", func(ctx context.Context, w *workops.WorkOps, _ domain.WorkItemID, req mcp.CallToolRequest) (any, error) {
-			return w.LeaseNext(ctx, req.GetString("kind", ""), req.GetBool("offline", false), 0)
+		take = choice{"", "next wait kind offline", func(ctx context.Context, w *workops.WorkOps, _ domain.WorkItemID, req mcp.CallToolRequest) (any, error) {
+			var wait time.Duration
+			if req.GetBool("wait", false) {
+				wait = leaseWait
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				go func() {
+					select {
+					case <-gone:
+						cancel()
+					case <-ctx.Done():
+					}
+				}()
+			}
+			res, err := w.LeaseNext(ctx, req.GetString("kind", ""), req.GetBool("offline", false), wait)
+			if errors.As(err, new(*workops.NothingFreeError)) {
+				if wait > 0 {
+					return nil, fmt.Errorf("waited %s, but %w. To go on waiting, call this again", wait, err)
+				}
+				return nil, fmt.Errorf("%w. To wait for an item, set wait", err)
+			}
+			return res, err
 		}}
 	}
 	run := choose("action", "lease", map[string]choice{

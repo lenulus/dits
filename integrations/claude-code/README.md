@@ -138,7 +138,7 @@ Mutating tools (gated by the usual permission prompt):
 
 | Tool | For |
 |---|---|
-| `dits_work_lease` | claim an item; renew or release the lease |
+| `dits_work_lease` | claim an item, or wait until one is free; renew or release the lease |
 | `dits_work_start`, `dits_work_checkpoint`, `dits_work_complete`, `dits_work_fail` | an attempt at it |
 | `dits_work_note` | a comment, observation, finding, or taking a finding back |
 | `dits_work_attach`, `dits_work_download` | files |

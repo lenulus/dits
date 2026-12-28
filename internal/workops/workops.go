@@ -39,6 +39,8 @@ type WorkOps struct {
 	Proj *project.Project
 	// OnNotice, if set, gets messages for the user that are not part of a result.
 	OnNotice func(string)
+	// OnWait, if set, is called when LeaseNext finds nothing free and waits.
+	OnWait func(time.Duration)
 
 	// AcceptForged makes Sync take events with an invalid signature too.
 	AcceptForged bool
@@ -834,7 +836,8 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID, offline bool)
 // one item at a time, so it refuses if the actor still holds another.
 //
 // If nothing is free, it tries again for as long as wait says. It does not wait
-// if there is nothing to wait for, as when all work is finished.
+// if there is nothing to wait for, as when all work is finished. If ctx ends
+// while it waits, nobody is there to do the work, so it leaves nothing leased.
 func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait time.Duration) (*LeaseResult, error) {
 	try := func(ctx context.Context) (*LeaseResult, error) {
 		// Each time someone else gets there first, that is one item less to ask for.
@@ -844,7 +847,9 @@ func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait
 	if wait <= 0 || !errors.As(err, new(*NothingFreeError)) {
 		return res, err
 	}
-	w.notify("Nothing is free yet; waiting for up to %s.", wait)
+	if w.OnWait != nil {
+		w.OnWait(wait)
+	}
 	deadline := time.Now().Add(wait)
 	for {
 		// Not all at the same moment, where many wait.
@@ -859,9 +864,17 @@ func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait
 			return nil, ctx.Err()
 		case <-time.After(pause):
 		}
-		tryCtx, cancel := context.WithDeadline(ctx, deadline.Add(refreshPatience))
+		// Once asked, the server may grant the lease: see it through, even if ctx
+		// ends, to know what to give back.
+		tryCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(refreshPatience))
 		res, err = try(tryCtx)
 		cancel()
+		if ctx.Err() != nil {
+			if err == nil {
+				_, err = w.LeaseRelease(context.WithoutCancel(ctx), res.WorkItem.ID, "Nobody was waiting for it any more")
+			}
+			return nil, errors.Join(ctx.Err(), err)
+		}
 		// The server may be away for a moment: that is no reason to stop.
 		if !errors.As(err, new(*NothingFreeError)) && !errors.As(err, new(*unreachableError)) {
 			return res, err

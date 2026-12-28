@@ -19,6 +19,11 @@ work item to completion. Every step maps to a single MCP tool call.
    proves you hold the item. If lease acquisition fails (someone else
    got it first), go back to step 1. This also begins an attempt, or
    continues your own if it was interrupted.
+   To work through the queue, let DITS choose:
+   `dits_work_lease next=true wait=true` leases the most important item
+   that is free. If none is, it waits up to 45 seconds; call it again to go
+   on waiting, and don't sleep or poll. Stop when it says that there is no
+   unfinished work.
 3. **Work in chunks.** After each meaningful chunk of progress call
    `dits_work_checkpoint id=<ID> summary="..." progress=0.25` (or
    whatever fraction). Checkpoints are what a resuming agent reads to

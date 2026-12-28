@@ -10,8 +10,8 @@ claimed to completed using the canonical work loop.
 Follow the `dits-work-loop` skill exactly:
 
 1. If you were given a specific work item ID, jump straight to
-   `dits_work_lease`. Otherwise call `dits_work_list ready=true` to
-   find one.
+   `dits_work_lease`. Otherwise call `dits_work_lease next=true wait=true`
+   to get one, again if nothing was free yet.
 2. Lease the item. This also begins an attempt.
 3. Do the actual work using your normal coding tools (Read/Edit/Bash).
 4. Checkpoint at meaningful boundaries — every passing test, every
