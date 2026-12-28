@@ -70,14 +70,18 @@ var rootCmd = &cobra.Command{
 }
 
 func Execute() {
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
+	rootCmd.SetFlagErrorFunc(flagError)
+	setUpErrors(rootCmd)
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, errorText(err))
 		os.Exit(1)
 	}
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringVar(&flagLogLevel, "log-level", "info", "log level: error, warn, info, debug, trace")
+	rootCmd.PersistentFlags().StringVar(&flagLogLevel, "log-level", "warn", "log level: error, warn, info, debug, trace")
 	rootCmd.PersistentFlags().StringVar(&flagLogFormat, "log-format", "text", "log format: text or json")
 
 	rootCmd.AddCommand(initCmd)

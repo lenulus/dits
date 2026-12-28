@@ -36,7 +36,7 @@ tool call is `INFO`, nothing is.
 | `DEBUG` | Internal state transitions: event built, signed, appended, reduced; head computation; reducer pass. Off by default. | `event appended`, `reduced 14 events`, `resolved shared id` |
 | `TRACE` (slog level -8) | Wire-level: full event payloads, full request/response JSON, raw SQL. Almost never on. | `mcp request: {…}`, `event payload: {…}` |
 
-The CLI exposes `--log-level` (default `info`) and `--log-format`
+The CLI exposes `--log-level` (default `warn`) and `--log-format`
 (`text` for humans, `json` for tooling). `dits-mcp` reads the same
 flags.
 

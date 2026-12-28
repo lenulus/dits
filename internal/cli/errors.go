@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+// usageError is a mistake in how a command was called, as opposed to the
+// command running and failing. It is printed with a pointer to the usage.
+type usageError struct {
+	cmd *cobra.Command
+	err error
+}
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// errorText is what a failed command prints: the reason, and for a mistake in
+// the call, how to call it. The full help is left out, because it buries the
+// reason and costs an agent's context.
+func errorText(err error) string {
+	text := "Error: " + err.Error()
+	var u usageError
+	if errors.As(err, &u) {
+		text += fmt.Sprintf("\nUsage: %s\nSee: %s --help", u.cmd.UseLine(), u.cmd.CommandPath())
+	}
+	return text
+}
+
+// setUpErrors makes every command under cmd report its own mistakes. Cobra by
+// itself answers an unknown subcommand with help and exit status 0.
+func setUpErrors(cmd *cobra.Command) {
+	for _, c := range cmd.Commands() {
+		setUpErrors(c)
+	}
+	if cmd.HasSubCommands() && !cmd.Runnable() {
+		cmd.Args = cobra.ArbitraryArgs
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			return unknownCommand(cmd, args[0])
+		}
+		return
+	}
+	if run := cmd.RunE; run != nil {
+		if check := cmd.Args; check != nil {
+			cmd.Args = func(cmd *cobra.Command, args []string) error {
+				if err := check(cmd, args); err != nil {
+					return usageError{cmd, err}
+				}
+				return nil
+			}
+		}
+		// Cobra checks required flags late, with a plain error; check them first.
+		pre := cmd.PreRunE
+		cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+			if err := cmd.ValidateRequiredFlags(); err != nil {
+				return usageError{cmd, err}
+			}
+			if pre != nil {
+				return pre(cmd, args)
+			}
+			return nil
+		}
+	}
+}
+
+func flagError(cmd *cobra.Command, err error) error {
+	// In "dits work claim ACME-1 --for 5m", the unknown command is the mistake.
+	if args := cmd.Flags().Args(); cmd.HasSubCommands() && len(args) > 0 {
+		return unknownCommand(cmd, args[0])
+	}
+	return usageError{cmd, err}
+}
+
+func unknownCommand(cmd *cobra.Command, name string) error {
+	msg := fmt.Sprintf("unknown command %q for %q", name, cmd.CommandPath())
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if s := cmd.SuggestionsFor(name); len(s) > 0 {
+		msg += "; did you mean " + strings.Join(s, " or ") + "?"
+	}
+	return usageError{cmd, errors.New(msg)}
+}

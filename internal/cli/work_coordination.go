@@ -12,8 +12,9 @@ import (
 )
 
 var workLeaseCmd = &cobra.Command{
-	Use:  "lease <id>",
-	Args: cobra.ExactArgs(1),
+	Use:        "lease <id>",
+	SuggestFor: []string{"claim", "take", "acquire", "pick"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -35,9 +36,10 @@ var workLeaseCmd = &cobra.Command{
 }
 
 var workLeaseRenewCmd = &cobra.Command{
-	Use:   "lease-renew <id>",
-	Short: "Extend your active lease on a work item",
-	Args:  cobra.ExactArgs(1),
+	Use:        "lease-renew <id>",
+	SuggestFor: []string{"renew", "extend", "heartbeat"},
+	Short:      "Extend your active lease on a work item",
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		duration, _ := cmd.Flags().GetDuration("duration")
 		if cmd.Flags().Changed("duration") && duration < time.Second {
@@ -63,8 +65,9 @@ var workLeaseRenewCmd = &cobra.Command{
 }
 
 var workLeaseReleaseCmd = &cobra.Command{
-	Use:  "lease-release <id>",
-	Args: cobra.ExactArgs(1),
+	Use:        "lease-release <id>",
+	SuggestFor: []string{"release", "unlease", "unclaim"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
 		w, err := openWorkOps()
@@ -109,8 +112,9 @@ var workStartCmd = &cobra.Command{
 }
 
 var workCompleteCmd = &cobra.Command{
-	Use:  "complete <id>",
-	Args: cobra.ExactArgs(1),
+	Use:        "complete <id>",
+	SuggestFor: []string{"done", "finish"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
 		w, err := openWorkOps()
@@ -167,8 +171,9 @@ var workFailCmd = &cobra.Command{
 }
 
 var workCheckpointCmd = &cobra.Command{
-	Use:  "checkpoint <id>",
-	Args: cobra.ExactArgs(1),
+	Use:        "checkpoint <id>",
+	SuggestFor: []string{"progress"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
 		progress, _ := cmd.Flags().GetFloat64("progress")
