@@ -347,7 +347,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		},
 		str("id", "Work item to lease"),
 		mcp.WithBoolean("next", mcp.Description("Lease the item you should do next: your own interrupted or assigned work, else the most important one that is free. Agents that ask at once get different items")),
-		mcp.WithBoolean("wait", mcp.Description("With next: if nothing is free yet, wait up to 45 seconds for an item. Call again to go on waiting; do not sleep or poll. Returns at once if all work is finished")),
+		mcp.WithBoolean("wait", mcp.Description("With next: if nothing is free yet, wait up to 45 seconds for an item. If leased is false in the result, call again to go on waiting, without sleeping, unless all_done is true: then stop")),
 		str("kind", "With next: only items of this kind"),
 		mcp.WithBoolean("offline", mcp.Description("Lease without asking the server, if it cannot be reached; someone else may then do the same work")),
 		str("action", "renew: extend your lease, before it expires and before any step that may outlast it; never shortens it. release: give it up early; completing or closing an item does this by itself", mcp.Enum("lease", "renew", "release"), mcp.DefaultString("lease")),
@@ -666,6 +666,43 @@ func showProject(ctx context.Context, w *workops.WorkOps, req mcp.CallToolReques
 	}, nil
 }
 
+// nothingLeased says whether to go on waiting. It is no error: agents could not
+// tell "nothing yet" from a failure, nor from the end of all work.
+func nothingLeased(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest, wait time.Duration, why error) (any, error) {
+	res := map[string]any{"leased": false, "all_done": false}
+	if errors.As(why, new(*workops.AllDoneError)) {
+		if w.Proj.Config.ServerURL != "" && req.GetBool("offline", false) {
+			res["message"] = "No unfinished work is known here, but the server was not asked: there may be some."
+			return res, nil
+		}
+		res["all_done"] = true
+		res["message"] = fmt.Sprintf("Stop: %v.", why)
+		return res, nil
+	}
+	if wait > 0 {
+		res["message"] = fmt.Sprintf("Nothing yet: waited %s, but %v. Call this again to go on waiting.", wait, why)
+	} else {
+		res["message"] = fmt.Sprintf("Nothing yet: %v. Set wait to wait for an item.", why)
+	}
+	q, err := w.Queue(ctx)
+	if err != nil {
+		return nil, err
+	}
+	who, err := w.People(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kind := req.GetString("kind", "")
+	held := []string{}
+	for _, wi := range q.Items() {
+		if wi.LeaseHolder != nil && !q.IsDone(&wi) && (kind == "" || wi.Kind == kind) {
+			held = append(held, workops.DisplayID(&wi)+" "+workops.StateNote(q, &wi, who))
+		}
+	}
+	res["in_progress"] = held
+	return res, nil
+}
+
 // leaseWait is how long a call waits for work. Clients commonly give up on a
 // call after 60 seconds.
 var leaseWait = 45 * time.Second
@@ -695,11 +732,8 @@ func lease(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest, gon
 				}()
 			}
 			res, err := w.LeaseNext(ctx, req.GetString("kind", ""), req.GetBool("offline", false), wait)
-			if errors.As(err, new(*workops.NothingFreeError)) {
-				if wait > 0 {
-					return nil, fmt.Errorf("waited %s, but %w. To go on waiting, call this again", wait, err)
-				}
-				return nil, fmt.Errorf("%w. To wait for an item, set wait", err)
+			if errors.As(err, new(*workops.NothingFreeError)) || errors.As(err, new(*workops.AllDoneError)) {
+				return nothingLeased(ctx, w, req, wait, err)
 			}
 			return res, err
 		}}

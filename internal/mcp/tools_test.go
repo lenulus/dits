@@ -175,15 +175,19 @@ func TestLeaseWaits(t *testing.T) {
 	t.Cleanup(func() { leaseWait = 45 * time.Second })
 	root := newProject(t)
 	ann, annFails := agentTools(t, root, "ann")
-	bob, bobFails := agentTools(t, root, "bob")
+	bob, _ := agentTools(t, root, "bob")
 	next := args{"next": true, "wait": true}
 
-	assert.Contains(t, bobFails("dits_work_lease", next), "no unfinished work")
+	const allDone = `{"all_done":true,"leased":false,"message":"Stop: there is no unfinished work, so nothing to wait for."}`
+	assert.Equal(t, allDone, bob("dits_work_lease", next))
 	ann("dits_work_create", args{"title": "A"})
 	ann("dits_work_create", args{"title": "B", "depends_on": []string{"TEST-1"}})
 	ann("dits_work_lease", args{"next": true})
-	assert.Contains(t, bobFails("dits_work_lease", args{"next": true}), "set wait")
-	assert.Contains(t, bobFails("dits_work_lease", next), "waited 1s, but nothing is free now")
+	assert.Contains(t, bob("dits_work_lease", args{"next": true}), "Set wait")
+	out := bob("dits_work_lease", next)
+	assert.Contains(t, out, `"all_done":false,"in_progress":["TEST-1 in progress by ann until `)
+	assert.Contains(t, out, `"leased":false,"message":"Nothing yet: waited 1s, but nothing is free now: 1 leased, 1 waiting for something. Call this again`)
+	assert.Contains(t, annFails("dits_work_lease", next), "you still hold the lease") // to be acted on
 	assert.Contains(t, annFails("dits_work_lease", args{"id": "TEST-2", "wait": true}), "wait does not apply")
 
 	leaseWait = 30 * time.Second
