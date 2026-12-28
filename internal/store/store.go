@@ -75,6 +75,9 @@ var ErrMetaConflict = fmt.Errorf("meta version conflict: not at HEAD")
 type ActorStore interface {
 	RegisterActor(ctx context.Context, actorID domain.ActorID, publicKey string, nodeID domain.NodeID) error
 	GetActorPublicKey(ctx context.Context, actorID domain.ActorID) (string, error)
+	// SaveActorName stores a verified name, unless a later one is there.
+	SaveActorName(ctx context.Context, name domain.ActorName) error
+	GetActorNames(ctx context.Context) ([]domain.ActorName, error)
 }
 
 type SyncStore interface {

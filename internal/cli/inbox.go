@@ -27,6 +27,10 @@ var workInboxCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		who, err := w.People(context.Background())
+		if err != nil {
+			return err
+		}
 		asks := q.Asks(w.ActorID())
 		if jsonOutput(cmd) {
 			out := make([]map[string]any, len(asks))
@@ -36,6 +40,9 @@ var workInboxCmd = &cobra.Command{
 					if v != "" {
 						out[i][k] = v
 					}
+				}
+				if name := who.NameOf(a.From); name != "" {
+					out[i]["from_name"] = name
 				}
 			}
 			return printJSON(out)
@@ -48,17 +55,17 @@ var workInboxCmd = &cobra.Command{
 			if i > 0 {
 				fmt.Println()
 			}
-			printAsk(q, a, w.ActorID())
+			printAsk(q, a, who)
 		}
 		return nil
 	},
 }
 
-func printAsk(q *domain.Queue, a domain.Ask, me domain.ActorID) {
+func printAsk(q *domain.Queue, a domain.Ask, who *domain.People) {
 	id := workItemDisplayID(a.Item)
 	fmt.Printf("%s %s\n", id, a.Item.Title)
 	if a.From != "" {
-		fmt.Printf("  %s from %s: %s\n", a.Kind, actorName(a.From, me), a.Text)
+		fmt.Printf("  %s from %s: %s\n", a.Kind, who.Show(a.From), a.Text)
 	}
 	if a.Body != "" && a.Body != a.Text {
 		fmt.Println(indent(a.Body))

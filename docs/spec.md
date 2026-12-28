@@ -48,6 +48,14 @@ Globally unique, client-generated. Format: `evt_<ULID>`.
 
 Derived from Ed25519 public key. Format: `actor_<first 8 bytes of public key hex>`.
 
+An actor can choose a name for others to look it up by. Events never contain names. A name is a record of its own:
+
+```json
+{"actor_id": "actor_abc...", "name": "alice", "public_key": "e8748f...", "named_at": "2026-12-28T10:00:00Z", "signature": "..."}
+```
+
+The signature is by the actor's key, over these four lines joined by `\n`: `dits actor name v1`, the actor ID, the name, and `named_at` in UTC as RFC 3339 with up to nanoseconds. Clients and servers ignore a record if the signature is invalid or the key does not match the actor ID, in every signature mode. The latest `named_at` wins. Names need not be unique; a name that several actors chose cannot be used to refer to one.
+
 ### 2.5 Node ID
 
 Identifies a DITS instance. Format: `node_<ULID>`.
@@ -415,7 +423,8 @@ POST /api/v1/sync
   "meta_version": 3,
   "meta": null,
   "actor_id": "actor_abc...",
-  "public_key": "e8748f..."
+  "public_key": "e8748f...",
+  "actor_names": []
 }
 ```
 
@@ -423,6 +432,7 @@ POST /api/v1/sync
 
 ```json
 {
+  "actor_names": [],
   "events": [],
   "shared_ids": {"wrk_01...": "PROJ-42"},
   "heads": ["evt_03...", "evt_04..."],

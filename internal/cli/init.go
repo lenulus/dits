@@ -5,7 +5,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/project"
+	"github.com/lenulus/pf/internal/workops"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +22,13 @@ var initCmd = &cobra.Command{
 		}
 		projectKey = strings.ToUpper(projectKey)
 
+		name, _ := cmd.Flags().GetString("name")
+		if name != "" { // before anything is created
+			if err := domain.ValidateActorName(name); err != nil {
+				return err
+			}
+		}
+
 		dir, err := os.Getwd()
 		if err != nil {
 			return err
@@ -32,7 +41,15 @@ var initCmd = &cobra.Command{
 		defer proj.DB.Close()
 
 		fmt.Printf("Initialized DITS project '%s' in %s\n", projectKey, dir)
-		fmt.Printf("You are %s here. Others need this ID to hand you work.\n", proj.Config.ActorID)
+		if name == "" {
+			fmt.Printf("You are %s here. Choose a name that others can use for you: dits identity name <name>\n", proj.Config.ActorID)
+		} else {
+			w := workops.WorkOps{Proj: proj}
+			if err := w.SetName(cmd.Context(), name); err != nil {
+				return err
+			}
+			fmt.Printf("You are %s here (%s)\n", name, proj.Config.ActorID)
+		}
 		fmt.Println("To share the project, everyone runs init with the same key, then: dits remote set <url>, and dits sync")
 		return nil
 	},
@@ -40,5 +57,6 @@ var initCmd = &cobra.Command{
 
 func init() {
 	initCmd.Flags().StringP("project", "p", "", "Project key (e.g., MYPROJ)")
+	initCmd.Flags().StringP("name", "n", "", "Your name here, for others to use (e.g., alice)")
 	initCmd.MarkFlagRequired("project")
 }

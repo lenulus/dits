@@ -256,7 +256,14 @@ curl http://localhost:8484/api/v2/events?type=work.checkpointed
 dits identity show
 ```
 
-Displays your actor ID (derived from Ed25519 public key), public key, and node ID.
+Displays your name, actor ID (derived from Ed25519 public key), public key, and node ID.
+
+```bash
+dits identity name alice
+dits identity list
+```
+
+Choose a name so that others can write `--to alice` instead of your actor ID. They get it with a sync.
 
 ## JSON Output
 

@@ -22,15 +22,15 @@ Don't hand off just to avoid finishing.
 2. Everything the next actor needs to resume is linked or attached:
    artifacts via `dits_work_attach`, related work items via
    `dits_work_link type="depends_on" target=<id>`.
-3. The receiving actor exists. Use `dits_identity_show` for your own
-   actor ID and ask the user for the recipient if unsure.
+3. The receiving actor exists. `dits_identity_show` lists the
+   names of others; ask the user for the recipient if unsure.
 
 ## The call
 
 ```
 dits_work_handoff(
   id="PROJ-42",
-  to="actor_3e5e066445f40eb8",
+  to="bob",
   context="Attempt 3 produced a working binary but failing e2e test
            `auth_login`. See artifact `trace.log`. Needs a judge call
            on whether this is acceptable partial output."

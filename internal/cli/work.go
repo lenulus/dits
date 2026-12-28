@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,9 +180,13 @@ func printItems(cmd *cobra.Command, w *workops.WorkOps, q *domain.Queue, items [
 		fmt.Println(none)
 		return nil
 	}
+	who, err := w.People(context.Background())
+	if err != nil {
+		return err
+	}
 	for i := range items {
 		wi := &items[i]
-		note := stateNote(q, wi, w.ActorID())
+		note := stateNote(q, wi, who)
 		if note != "" {
 			note = "  (" + note + ")"
 		}
@@ -216,6 +221,10 @@ var workShowCmd = &cobra.Command{
 			return printJSON(workops.ItemView{Item: *wi, Queue: q})
 		}
 
+		who, err := w.People(ctx)
+		if err != nil {
+			return err
+		}
 		id := workItemDisplayID(wi)
 		fmt.Printf("Work Item: %s\n", id)
 		fmt.Printf("ID:        %s\n", wi.ID)
@@ -223,10 +232,9 @@ var workShowCmd = &cobra.Command{
 		fmt.Printf("Title:     %s\n", wi.Title)
 		fmt.Printf("Status:    %s\n", wi.Status)
 		fmt.Printf("Priority:  %s\n", wi.Priority)
-		fmt.Printf("Created:   %s by %s\n", wi.CreatedAt.Format(time.RFC3339), actorName(wi.CreatedBy, w.ActorID()))
+		fmt.Printf("Created:   %s by %s\n", wi.CreatedAt.Format(time.RFC3339), who.Show(wi.CreatedBy))
 		fmt.Printf("Updated:   %s\n", wi.UpdatedAt.Format(time.RFC3339))
 
-		me := w.ActorID()
 		if wi.Blocked {
 			fmt.Printf("Blocked:   %s\n", wi.BlockedReason)
 		}
@@ -234,13 +242,13 @@ var workShowCmd = &cobra.Command{
 			fmt.Printf("Waits for: %s\n", strings.Join(waiting, ", "))
 		}
 		if wi.LeaseHolder != nil {
-			fmt.Printf("Leased by: %s (expires %s)\n", actorName(*wi.LeaseHolder, me), wi.LeaseExpiresAt.Format(time.RFC3339))
+			fmt.Printf("Leased by: %s (expires %s)\n", who.Show(*wi.LeaseHolder), wi.LeaseExpiresAt.Format(time.RFC3339))
 		}
 		if wi.CurrentAttempt != nil {
 			fmt.Printf("Attempt:   %s\n", *wi.CurrentAttempt)
 		}
 		if a := wi.Interrupted(); a != nil {
-			fmt.Printf("Interrupted: the lease of %s ended during this attempt. To carry on: dits work lease %s\n", actorName(a.ActorID, me), id)
+			fmt.Printf("Interrupted: the lease of %s ended during this attempt. To carry on: dits work lease %s\n", who.Show(a.ActorID), id)
 		}
 		if wi.CompletedAttempt != nil && !q.IsDone(wi) {
 			fmt.Printf("Completed: %s (not closed yet; dits work reopen %s to have it redone)\n", *wi.CompletedAttempt, id)
@@ -258,7 +266,7 @@ var workShowCmd = &cobra.Command{
 		if len(wi.Assignees) > 0 {
 			assignees := make([]string, len(wi.Assignees))
 			for i, a := range wi.Assignees {
-				assignees[i] = actorName(a, me)
+				assignees[i] = who.Show(a)
 			}
 			fmt.Printf("Assigned:  %s\n", strings.Join(assignees, ", "))
 		}
@@ -327,11 +335,11 @@ var workShowCmd = &cobra.Command{
 				fmt.Printf("  [%s] %s %s %s%s\n", oc.Decision, oc.SubjectKind, oc.SubjectRef, oc.Reason, evalInfo)
 			}
 		}
-		printDecisions(wi, me)
+		printDecisions(wi, who)
 		if len(wi.Comments) > 0 {
 			fmt.Printf("\n--- Comments (%d) ---\n", len(wi.Comments))
 			for _, c := range wi.Comments {
-				fmt.Printf("\n[%s] %s:\n%s\n", c.Timestamp.Format(time.RFC3339), actorName(c.ActorID, me), c.Body)
+				fmt.Printf("\n[%s] %s:\n%s\n", c.Timestamp.Format(time.RFC3339), who.Show(c.ActorID), c.Body)
 			}
 		}
 
@@ -510,7 +518,7 @@ var workLabelRemoveCmd = &cobra.Command{
 }
 
 var workAssignCmd = &cobra.Command{
-	Use:   "assign <id> <actor>",
+	Use:   "assign <id> <name or actor ID>",
 	Short: "Assign an item to an actor (does not lease it)",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -524,15 +532,19 @@ var workAssignCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Assign(ctx, wi.ID, domain.ActorID(args[1])); err != nil {
+		actor, err := w.FindActor(ctx, args[1])
+		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"actor": args[1]}, "Assigned %s to %s\n", workItemDisplayID(wi), args[1])
+		if _, err := w.Assign(ctx, wi.ID, actor); err != nil {
+			return err
+		}
+		return report(cmd, wi, map[string]any{"actor": actor}, "Assigned %s to %s\n", workItemDisplayID(wi), args[1])
 	},
 }
 
 var workUnassignCmd = &cobra.Command{
-	Use:   "unassign <id> <actor>",
+	Use:   "unassign <id> <name or actor ID>",
 	Short: "Remove an assignee",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -546,10 +558,16 @@ var workUnassignCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Unassign(ctx, wi.ID, domain.ActorID(args[1])); err != nil {
+		actor := domain.ActorID(args[1])
+		if !slices.Contains(wi.Assignees, actor) { // older items may name anything
+			if actor, err = w.FindActor(ctx, args[1]); err != nil {
+				return err
+			}
+		}
+		if _, err := w.Unassign(ctx, wi.ID, actor); err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"actor": args[1]}, "Unassigned %s from %s\n", args[1], workItemDisplayID(wi))
+		return report(cmd, wi, map[string]any{"actor": actor}, "Unassigned %s from %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 

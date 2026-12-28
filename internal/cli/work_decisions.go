@@ -111,7 +111,7 @@ func init() {
 }
 
 // printDecisions shows an item's plans, handoffs and reviews.
-func printDecisions(wi *domain.WorkItem, me domain.ActorID) {
+func printDecisions(wi *domain.WorkItem, who *domain.People) {
 	note := func(s string) string {
 		if s == "" {
 			return ""
@@ -130,7 +130,7 @@ func printDecisions(wi *domain.WorkItem, me domain.ActorID) {
 	if len(wi.Handoffs) > 0 {
 		fmt.Printf("\n--- Handoffs (%d) ---\n", len(wi.Handoffs))
 		for _, h := range wi.Handoffs {
-			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, actorName(h.From, me), actorName(h.To, me), h.Context, note(h.Comment))
+			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, who.Show(h.From), who.Show(h.To), h.Context, note(h.Comment))
 		}
 	}
 	if len(wi.Reviews) > 0 {
@@ -140,7 +140,7 @@ func printDecisions(wi *domain.WorkItem, me domain.ActorID) {
 			if state == "" {
 				state = domain.DecisionPending
 			} else {
-				state += " by " + actorName(r.ReviewedBy, me)
+				state += " by " + who.Show(r.ReviewedBy)
 			}
 			if r.Stale {
 				state += ", before the latest changes"

@@ -32,8 +32,12 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		who, err := w.People(ctx)
+		if err != nil {
+			return err
+		}
 		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s",
-			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(wi, w.ActorID()))
+			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(wi, who))
 	},
 }
 
@@ -338,7 +342,7 @@ var workPlanCmd = &cobra.Command{
 var workHandoffCmd = &cobra.Command{
 	Use:   "handoff <id>",
 	Short: "Offer an item to another actor",
-	Long:  "Offer an item to another actor, who answers with handoff-accept or handoff-reject. --to takes their actor ID, which they can see with: dits identity show",
+	Long:  "Offer an item to another actor, who answers with handoff-accept or handoff-reject. --to takes their name or actor ID; see: dits identity list",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		to, _ := cmd.Flags().GetString("to")
@@ -353,11 +357,15 @@ var workHandoffCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		res, err := w.Handoff(ctx, wi.ID, domain.ActorID(to), ctxText)
+		actor, err := w.FindActor(ctx, to)
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"handoff_id": res.HandoffID}, "Handed off %s to %s (%s)\n", workItemDisplayID(wi), to, res.HandoffID)
+		res, err := w.Handoff(ctx, wi.ID, actor, ctxText)
+		if err != nil {
+			return err
+		}
+		return report(cmd, wi, map[string]any{"handoff_id": res.HandoffID, "to": actor}, "Handed off %s to %s (%s)\n", workItemDisplayID(wi), to, res.HandoffID)
 	},
 }
 
@@ -609,7 +617,7 @@ func init() {
 }
 
 // afterLease says how to go on from here: before is the item before the lease.
-func afterLease(before *domain.WorkItem, me domain.ActorID) string {
+func afterLease(before *domain.WorkItem, who *domain.People) string {
 	id := workItemDisplayID(before)
 	a := before.Interrupted()
 	last := before.LastCheckpoint()
@@ -619,8 +627,8 @@ func afterLease(before *domain.WorkItem, me domain.ActorID) string {
 	switch {
 	case a == nil:
 		return fmt.Sprintf("Next: dits work start %s\n", id)
-	case a.ActorID == me:
+	case a.ActorID == who.Me:
 		return fmt.Sprintf("Your attempt was interrupted and goes on now; there is no need to start it again.\n%sNext: dits work checkpoint or complete %s\n", last, id)
 	}
-	return fmt.Sprintf("You take over from %s, who was interrupted.\n%sNext: dits work start %s\n", a.ActorID, last, id)
+	return fmt.Sprintf("You take over from %s, who was interrupted.\n%sNext: dits work start %s\n", who.Show(a.ActorID), last, id)
 }

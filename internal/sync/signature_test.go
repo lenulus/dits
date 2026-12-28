@@ -7,6 +7,7 @@ import (
 
 	"github.com/lenulus/pf/internal/crypto"
 	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/store/sqlite"
 	dsync "github.com/lenulus/pf/internal/sync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,4 +98,63 @@ func TestRegisteredKeyIsNotReplaced(t *testing.T) {
 	key, err := db.GetActorPublicKey(ctx, alice.ActorID)
 	require.NoError(t, err)
 	assert.Equal(t, alice.PublicKey, key)
+}
+
+func TestSync_Names(t *testing.T) {
+	ctx := context.Background()
+	alice, bob, mallory := newIdentity(t), newIdentity(t), newIdentity(t)
+	name := func(id *crypto.Identity, name string, at time.Time) domain.ActorName {
+		n, err := id.SignName(name, at)
+		require.NoError(t, err)
+		return n
+	}
+	now := time.Now()
+	server := setupDB(t, "server")
+	engine := dsync.NewEngine(server)
+	aliceDB, bobDB := setupDB(t, "alice"), setupDB(t, "bob")
+	require.NoError(t, aliceDB.SaveActorName(ctx, name(alice, "alice", now)))
+	require.NoError(t, bobDB.SaveActorName(ctx, name(bob, "bob", now)))
+
+	exchange := func(db *sqlite.Store) map[domain.ActorID]string {
+		client := dsync.NewEngine(db)
+		req, err := client.BuildSyncRequest(ctx, "node", "TEST", "server")
+		require.NoError(t, err)
+		resp, err := engine.HandleSync(ctx, *req)
+		require.NoError(t, err)
+		require.NoError(t, client.ApplySync(ctx, resp, "server"))
+		names, err := db.GetActorNames(ctx)
+		require.NoError(t, err)
+		out := map[domain.ActorID]string{}
+		for _, n := range names {
+			out[n.ActorID] = n.Name
+		}
+		return out
+	}
+	// Named at the same time on two machines: neither is lost.
+	exchange(aliceDB)
+	both := map[domain.ActorID]string{alice.ActorID: "alice", bob.ActorID: "bob"}
+	assert.Equal(t, both, exchange(bobDB))
+	assert.Equal(t, both, exchange(aliceDB))
+
+	// Nobody can rename someone else, whatever the signature mode.
+	forged := name(mallory, "boss", now.Add(time.Hour))
+	forged.ActorID = alice.ActorID
+	for _, mode := range []string{dsync.SignatureModeIgnore, dsync.SignatureModeWarn, dsync.SignatureModeReject} {
+		engine.SetSignatureMode(mode)
+		_, err := engine.HandleSync(ctx, dsync.SyncRequest{NodeID: "m", ProjectKey: "TEST", Names: []domain.ActorName{forged}})
+		require.NoError(t, err)
+	}
+	assert.Equal(t, both, exchange(aliceDB))
+
+	// A later name replaces an earlier one, which cannot come back.
+	require.NoError(t, aliceDB.SaveActorName(ctx, name(alice, "ally", now.Add(time.Second))))
+	both[alice.ActorID] = "ally"
+	exchange(aliceDB)
+	assert.Equal(t, both, exchange(bobDB))
+	require.NoError(t, bobDB.SaveActorName(ctx, name(alice, "alice", now)))
+	assert.Equal(t, both, exchange(bobDB))
+
+	// A client must not trust the server either.
+	require.NoError(t, dsync.NewEngine(bobDB).ApplySync(ctx, &dsync.SyncResponse{Names: []domain.ActorName{forged}}, "server"))
+	assert.Equal(t, both, exchange(bobDB))
 }

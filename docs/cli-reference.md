@@ -15,12 +15,13 @@ DITS is a local-first, event-sourced distributed coordination system.
 Initialize a new DITS project in the current directory.
 
 ```
-dits init --project <KEY>
+dits init --project <KEY> [--name <your name>]
 ```
 
 | Flag | Short | Required | Description |
 |------|-------|----------|-------------|
 | `--project` | `-p` | Yes | Project key (e.g., MYPROJ). Uppercased automatically. |
+| `--name` | `-n` | No | Your name here, for others to use. See `dits identity name`. |
 
 Creates `.dits/` with `config.json`, `identity.json` (Ed25519 keypair), `dits.db`, and default meta config.
 
@@ -30,7 +31,7 @@ Creates `.dits/` with `config.json`, `identity.json` (Ed25519 keypair), `dits.db
 
 Primary command tree for managing work items.
 
-Every command takes `--json`. For a change, it prints an object with the item's `id` and any IDs that later commands need, such as `lease_id` or `attempt_id`. For `list`, `ready` and `show`, it prints the items without their empty fields. `dits identity show` and `dits sync` take `--json` too.
+Every command takes `--json`. For a change, it prints an object with the item's `id` and any IDs that later commands need, such as `lease_id` or `attempt_id`. For `list`, `ready` and `show`, it prints the items without their empty fields. `dits identity` commands and `dits sync` take `--json` too.
 
 A failed command prints its reason to stderr and exits with status 1.
 
@@ -139,8 +140,8 @@ dits work label-remove <id> <label-slug>
 ### dits work assign / unassign
 
 ```
-dits work assign <id> <actor-id>
-dits work unassign <id> <actor-id>
+dits work assign <id> <name or actor ID>
+dits work unassign <id> <name or actor ID>
 ```
 
 ### dits work link / unlink
@@ -267,7 +268,7 @@ Proposes a plan for the work item.
 dits work handoff <id> --to <actor-id> --context <text>
 ```
 
-Hands off the work item to another actor. `--to` must be their actor ID (see `dits identity show`), because only that actor can answer.
+Hands off the work item to another actor. `--to` is their name or actor ID (see `dits identity list`). Only that actor can answer.
 
 ### dits work handoff-accept / handoff-reject
 
@@ -429,7 +430,18 @@ dits meta workflow list
 dits identity show
 ```
 
-Displays actor ID, public key, and node ID.
+Displays your name, actor ID, public key, and node ID.
+
+### dits identity name / list
+
+```
+dits identity name <name>
+dits identity list
+```
+
+`name` chooses the name others can use for you: up to 40 letters, digits, `.`, `_` or `-`. Running it again changes it. Others get it once you and they have synced. `list` shows every name known here, with its actor ID.
+
+Names are only a way to look actors up. Items and events keep the actor ID, and `--json` output gives IDs. Wherever a command takes an actor, a name (in any case), an actor ID or `me` works. If two actors chose the same name, the command asks for the ID.
 
 ---
 

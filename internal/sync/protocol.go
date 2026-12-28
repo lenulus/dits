@@ -12,12 +12,14 @@ type SyncRequest struct {
 	Meta        *domain.MetaConfig `json:"meta,omitempty"`
 	ActorID     domain.ActorID     `json:"actor_id,omitempty"`
 	PublicKey   string             `json:"public_key,omitempty"`
+	Names       []domain.ActorName `json:"actor_names,omitempty"`
 }
 
 // SyncResponse is returned by the server to the client.
 type SyncResponse struct {
-	Events    []domain.Event                       `json:"events"`
+	Events    []domain.Event                        `json:"events"`
 	SharedIDs map[domain.WorkItemID]domain.SharedID `json:"shared_ids,omitempty"`
-	Heads     []domain.EventID                     `json:"heads"`
-	Meta      *domain.MetaConfig                   `json:"meta,omitempty"`
+	Heads     []domain.EventID                      `json:"heads"`
+	Meta      *domain.MetaConfig                    `json:"meta,omitempty"`
+	Names     []domain.ActorName                    `json:"actor_names,omitempty"`
 }

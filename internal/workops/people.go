@@ -1,0 +1,58 @@
+package workops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/lenulus/pf/internal/domain"
+)
+
+// People returns the actors whose names are known here.
+func (w *WorkOps) People(ctx context.Context) (*domain.People, error) {
+	names, err := w.Proj.DB.GetActorNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return domain.NewPeople(w.ActorID(), names), nil
+}
+
+// FindActor returns the actor meant by a name, an actor ID or "me".
+func (w *WorkOps) FindActor(ctx context.Context, ref string) (domain.ActorID, error) {
+	p, err := w.People(ctx)
+	if err != nil {
+		return "", err
+	}
+	return p.Find(ref)
+}
+
+// SetName chooses the name others can use for you. They get it with a sync.
+func (w *WorkOps) SetName(ctx context.Context, name string) error {
+	if err := domain.ValidateActorName(name); err != nil {
+		return err
+	}
+	if w.Proj.Identity == nil {
+		return errors.New("this project has no signing identity, so it cannot have a name")
+	}
+	p, err := w.People(ctx)
+	if err != nil {
+		return err
+	}
+	at := time.Now()
+	for _, n := range p.Names {
+		if n.ActorID == w.ActorID() {
+			if !at.After(n.NamedAt) { // the clock was set back
+				at = n.NamedAt.Add(time.Millisecond)
+			}
+		} else if strings.EqualFold(n.Name, name) {
+			return fmt.Errorf("%s is already called %q; choose another name", n.ActorID, n.Name)
+		}
+	}
+	signed, err := w.Proj.Identity.SignName(name, at)
+	if err != nil {
+		return err
+	}
+	return w.Proj.DB.SaveActorName(ctx, signed)
+}

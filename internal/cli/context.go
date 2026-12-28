@@ -11,14 +11,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// actorName is an actor's ID, or "you".
-func actorName(id, me domain.ActorID) string {
-	if id == me {
-		return "you"
-	}
-	return string(id)
-}
-
 func indent(text string) string {
 	return "      " + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n      ")
 }
@@ -35,7 +27,7 @@ func waitingRefs(q *domain.Queue, id domain.WorkItemID) []string {
 
 // stateNote says why an unfinished item cannot be picked up or, if it can,
 // what to know before starting it.
-func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
+func stateNote(q *domain.Queue, wi *domain.WorkItem, who *domain.People) string {
 	waiting := q.WaitingFor(wi.ID)
 	switch {
 	case q.IsDone(wi):
@@ -45,7 +37,7 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 		if wi.CurrentAttempt != nil {
 			what = "in progress by"
 		}
-		return fmt.Sprintf("%s %s until %s", what, actorName(*wi.LeaseHolder, me), wi.LeaseExpiresAt.Format(time.TimeOnly))
+		return fmt.Sprintf("%s %s until %s", what, who.Show(*wi.LeaseHolder), wi.LeaseExpiresAt.Format(time.TimeOnly))
 	case wi.Blocked:
 		return "blocked: " + wi.BlockedReason
 	case wi.CompletedAttempt != nil:
@@ -61,7 +53,7 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 	}
 	var notes []string
 	if a := wi.Interrupted(); a != nil {
-		notes = append(notes, "started by "+actorName(a.ActorID, me)+", then interrupted")
+		notes = append(notes, "started by "+who.Show(a.ActorID)+", then interrupted")
 	}
 	switch n := len(q.HoldsUp(wi.ID)); {
 	case n == 1:

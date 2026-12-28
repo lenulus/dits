@@ -53,6 +53,7 @@ func (s *Store) migrate() error {
 		"migrations/007_coordination.sql",
 		"migrations/008_evals.sql",
 		"migrations/009_outcomes.sql",
+		"migrations/010_actor_names.sql",
 	}
 	for _, m := range migrations {
 		data, err := migrationsFS.ReadFile(m)
@@ -1502,6 +1503,35 @@ func (s *Store) GetActorPublicKey(ctx context.Context, actorID domain.ActorID) (
 		return "", nil
 	}
 	return pubKey, err
+}
+
+func (s *Store) SaveActorName(ctx context.Context, n domain.ActorName) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO actor_names (actor_id, name, public_key, named_at, signature) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(actor_id) DO UPDATE SET name = excluded.name, public_key = excluded.public_key,
+		   named_at = excluded.named_at, signature = excluded.signature
+		 WHERE (excluded.named_at, excluded.name) > (named_at, name)`,
+		n.ActorID, n.Name, n.PublicKey, n.NamedAt.UnixNano(), n.Signature)
+	return err
+}
+
+func (s *Store) GetActorNames(ctx context.Context) ([]domain.ActorName, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT actor_id, name, public_key, named_at, signature FROM actor_names ORDER BY actor_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.ActorName
+	for rows.Next() {
+		var n domain.ActorName
+		var at int64
+		if err := rows.Scan(&n.ActorID, &n.Name, &n.PublicKey, &at, &n.Signature); err != nil {
+			return nil, err
+		}
+		n.NamedAt = time.Unix(0, at).UTC()
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // --- OverlayStore ---

@@ -470,3 +470,38 @@ func TestDownload(t *testing.T) {
 		t.Errorf("no choice offered: %s", out)
 	}
 }
+
+func TestNames(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	if out := p.fails("work", "handoff", "ACME-1", "--to", "bob", "--context", "x"); !strings.Contains(out, "nobody is called") {
+		t.Errorf("handoff to an unknown name: %s", out)
+	}
+	p.fails("identity", "name", "not a name")
+	p.ok("identity", "name", "alice")
+	me, _ := p.json("identity", "show")["actor_id"].(string)
+	if got := p.json("identity", "show")["name"]; got != "alice" {
+		t.Errorf("name = %v", got)
+	}
+	if out := p.ok("identity", "list"); !strings.Contains(out, "alice") || !strings.Contains(out, me) {
+		t.Errorf("list: %s", out)
+	}
+	// The ID is what is stored and reported, whatever was typed.
+	for _, ref := range []string{"Alice", "me", me} {
+		if got := p.json("work", "assign", "ACME-1", ref)["actor"]; got != me {
+			t.Errorf("assign %s: actor = %v", ref, got)
+		}
+	}
+	p.ok("identity", "name", "alicia")
+	p.fails("work", "unassign", "ACME-1", "alice")
+	p.ok("work", "unassign", "ACME-1", "alicia")
+
+	q := cliProject{t, t.TempDir()}
+	q.fails("init", "-p", "ACME", "--name", "me")
+	if _, err := os.Stat(filepath.Join(q.dir, ".dits")); err == nil {
+		t.Error("a refused name left a project behind")
+	}
+	if out := q.ok("init", "-p", "ACME", "--name", "bob"); !strings.Contains(out, "You are bob") {
+		t.Errorf("init: %s", out)
+	}
+}

@@ -48,6 +48,7 @@ curl -X POST http://localhost:8484/api/v1/sync \
 | `meta_version` | integer | Yes | Client's current meta version |
 | `meta` | MetaConfig | No | Client's meta config (if updated) |
 | `actor_id` | string | No | Client's actor ID (for registration) |
+| `actor_names` | array | No | Signed names of actors, for looking them up (see the specification, 2.4). The response has all the server knows |
 | `public_key` | string | No | Client's Ed25519 public key (hex) |
 
 **Response Body:**

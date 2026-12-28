@@ -52,6 +52,10 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		}
 	}
 
+	if err := e.saveNames(ctx, req.Names); err != nil {
+		return nil, err
+	}
+
 	// 0b. Verify signatures on pushed events.
 	if len(req.Events) > 0 && e.signatureMode != SignatureModeIgnore {
 		if err := e.verifyEventSignatures(ctx, req.Events); err != nil {
@@ -152,6 +156,9 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		SharedIDs: sharedIDs,
 		Heads:     serverHeads,
 	}
+	if resp.Names, err = e.db.GetActorNames(ctx); err != nil {
+		return nil, fmt.Errorf("loading names: %w", err)
+	}
 
 	if meta != nil && req.MetaVersion < meta.Version {
 		resp.Meta = meta
@@ -210,6 +217,10 @@ func (e *Engine) ApplySyncWithChanges(ctx context.Context, resp *SyncResponse, s
 		}
 	}
 
+	if err := e.saveNames(ctx, resp.Names); err != nil {
+		return nil, err
+	}
+
 	// 5. Store server heads.
 	if err := e.db.SetRemoteHeads(ctx, serverNodeID, resp.Heads); err != nil {
 		return nil, err
@@ -244,7 +255,13 @@ func (e *Engine) BuildSyncRequest(ctx context.Context, nodeID domain.NodeID, pro
 		metaVersion = meta.Version
 	}
 
+	names, err := e.db.GetActorNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	return &SyncRequest{
+		Names:       names,
 		NodeID:      nodeID,
 		ProjectKey:  projectKey,
 		Heads:       localHeads,
@@ -358,6 +375,21 @@ func (e *Engine) registerActor(ctx context.Context, req SyncRequest) error {
 		return fmt.Errorf("actor %s is already registered with a different public key", req.ActorID)
 	}
 	return e.db.RegisterActor(ctx, req.ActorID, req.PublicKey, req.NodeID)
+}
+
+// saveNames stores the names actors chose. Every side checks them, whatever its
+// signature mode: work must not go to someone who only claims to be a colleague.
+func (e *Engine) saveNames(ctx context.Context, names []domain.ActorName) error {
+	for _, n := range names {
+		if err := crypto.VerifyName(n); err != nil {
+			e.logger.Warn("ignoring an actor's name", "actor_id", n.ActorID, "error", err)
+			continue
+		}
+		if err := e.db.SaveActorName(ctx, n); err != nil {
+			return fmt.Errorf("saving a name: %w", err)
+		}
+	}
+	return nil
 }
 
 func keyMatchesActor(publicKey string, actorID domain.ActorID) bool {

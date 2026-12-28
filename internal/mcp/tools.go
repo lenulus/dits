@@ -261,7 +261,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithString("status", mcp.Description("Filter by status")),
 		mcp.WithString("kind", mcp.Description("Filter by kind")),
 		mcp.WithBoolean("ready", mcp.Description("Only items that can be picked up now, most important first: open, not leased, blocked or already completed, and with every dependency (and, for a parent, every child) done")),
-		mcp.WithString("claimed_by", mcp.Description("Filter by lease holder actor ID")),
+		mcp.WithString("claimed_by", mcp.Description("Only items leased by this actor: a name or actor ID, or me")),
 		mcp.WithBoolean("blocked", mcp.Description("Filter by blocked state")),
 		mcp.WithBoolean("include_closed", mcp.Description("Include closed items")),
 		readOnly(),
@@ -276,6 +276,13 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		}
 		ready := req.GetBool("ready", false)
 		claimedBy := req.GetString("claimed_by", "")
+		if claimedBy != "" {
+			actor, err := w.FindActor(ctx, claimedBy)
+			if err != nil {
+				return errResult(err)
+			}
+			claimedBy = string(actor)
+		}
 		wantBlocked := req.GetBool("blocked", false)
 		gotBlockedFlag := false
 		if _, ok := req.GetArguments()["blocked"]; ok {
@@ -361,10 +368,22 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_identity_show",
-		mcp.WithDescription("Show the current actor identity for this project."),
+		mcp.WithDescription("Show who you are in this project, and the names of others, which work wherever a tool takes an actor."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		who, err := w.People(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		others := map[string]domain.ActorID{}
+		for _, n := range who.Names {
+			if n.ActorID != who.Me {
+				others[who.Show(n.ActorID)] = n.ActorID
+			}
+		}
 		return jsonResult(map[string]any{
+			"name":        who.NameOf(who.Me),
+			"others":      others,
 			"actor_id":    w.Proj.Config.ActorID,
 			"project_key": w.Proj.Config.ProjectKey,
 		})
@@ -380,10 +399,14 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		if err != nil {
 			return errResult(err)
 		}
+		who, err := w.People(ctx)
+		if err != nil {
+			return errResult(err)
+		}
 		out := []map[string]any{}
 		for _, a := range q.Asks(w.ActorID()) {
 			out = append(out, map[string]any{
-				"id": a.Item.SharedID, "title": a.Item.Title, "kind": a.Kind, "ref": a.ID, "from": a.From, "text": a.Text, "body": a.Body,
+				"id": a.Item.SharedID, "title": a.Item.Title, "kind": a.Kind, "ref": a.ID, "from": a.From, "from_name": who.NameOf(a.From), "text": a.Text, "body": a.Body,
 			})
 		}
 		return jsonResult(map[string]any{"inbox": out, "count": len(out)})
@@ -720,17 +743,18 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_handoff",
 		mcp.WithDescription("Offer a work item to another actor, who accepts or rejects it."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("to", mcp.Description("Actor ID"), mcp.Required()),
+		mcp.WithString("to", mcp.Description("Name or actor ID; see dits_identity_show"), mcp.Required()),
 		mcp.WithString("context", mcp.Description("What the other actor needs to know"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		res, err := w.Handoff(ctx, id,
-			domain.ActorID(req.GetString("to", "")),
-			req.GetString("context", ""),
-		)
+		to, err := w.FindActor(ctx, req.GetString("to", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		res, err := w.Handoff(ctx, id, to, req.GetString("context", ""))
 		if err != nil {
 			return errResult(err)
 		}
@@ -779,13 +803,17 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_assign",
 		mcp.WithDescription("Make an actor responsible for a work item. This does not claim it: use dits_work_lease for that."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("actor", mcp.Description("Actor ID; yours is in dits_identity_show"), mcp.Required()),
+		mcp.WithString("actor", mcp.Description("Name or actor ID, or me; see dits_identity_show"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		wi, err := w.Assign(ctx, id, domain.ActorID(req.GetString("actor", "")))
+		actor, err := w.FindActor(ctx, req.GetString("actor", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		wi, err := w.Assign(ctx, id, actor)
 		if err != nil {
 			return errResult(err)
 		}
