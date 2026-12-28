@@ -82,6 +82,14 @@ var workCreateCmd = &cobra.Command{
 	},
 }
 
+// noneOpen says that no item is open, so that an agent knows it need not wait.
+func noneOpen(q *domain.Queue) string {
+	if n := len(q.Items()); n > 0 {
+		return fmt.Sprintf("No open work: every item is finished (%d in all). See them with: dits work list --all", n)
+	}
+	return "No work items yet. Add one with: dits work create <title>"
+}
+
 var workListCmd = &cobra.Command{
 	Use:     "list",
 	Short:   "List work items",
@@ -114,7 +122,11 @@ var workListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return printItems(cmd, w, q, items, "No work items found.")
+		empty := "No work items found."
+		if status == "" && kind == "" && !all {
+			empty = noneOpen(q)
+		}
+		return printItems(cmd, w, q, items, empty)
 	},
 }
 
@@ -146,7 +158,14 @@ var workReadyCmd = &cobra.Command{
 		if limit > 0 && limit < len(ready) {
 			ready = ready[:limit]
 		}
-		return printItems(cmd, w, q, ready, "Nothing is ready. See why with: dits work list")
+		empty := "Nothing is ready, but there is unfinished work. See what it waits for with: dits work list"
+		if len(items) == 0 {
+			empty = "Nothing is ready."
+			if kind == "" {
+				empty = noneOpen(q)
+			}
+		}
+		return printItems(cmd, w, q, ready, empty)
 	},
 }
 

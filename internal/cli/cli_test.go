@@ -576,3 +576,22 @@ func TestAgentsInOneFolder(t *testing.T) {
 		t.Errorf("agent with a taken name: %v", got)
 	}
 }
+
+// Agents wait while others work, so they must be told when all is finished.
+func TestSaysWhenAllIsFinished(t *testing.T) {
+	p := newProject(t)
+	says := func(want string, args ...string) {
+		t.Helper()
+		if out := p.ok(args...); !strings.Contains(out, want) {
+			t.Errorf("%v: %s", args, out)
+		}
+	}
+	says("No work items yet", "work", "ready")
+	p.ok("work", "create", "T")
+	p.ok("work", "lease", "ACME-1")
+	says("unfinished work", "work", "ready")
+	p.ok("work", "close", "ACME-1")
+	says("every item is finished (1 in all)", "work", "ready")
+	says("every item is finished (1 in all)", "work", "list")
+	says("No work items found", "work", "list", "--kind", "bug")
+}
