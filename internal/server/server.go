@@ -22,6 +22,7 @@ import (
 	"github.com/lenulus/dits/internal/logging"
 	"github.com/lenulus/dits/internal/store"
 	dsync "github.com/lenulus/dits/internal/sync"
+	"github.com/lenulus/dits/internal/web"
 )
 
 type Server struct {
@@ -69,6 +70,9 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 		r.Get("/events", s.handleListEvents)
 		r.Get("/meta", s.handleGetMeta)
 	})
+
+	// Pages for people
+	web.New(db, logger).Routes(r)
 
 	s.router = r
 	return s

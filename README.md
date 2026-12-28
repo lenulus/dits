@@ -70,6 +70,7 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 - [Use Cases](docs/use-cases.md) — agent harness integration, human workflows, platform operations
 - [Architecture](docs/architecture.md) — internals and design decisions
 - [CLI Reference](docs/cli-reference.md) — every command and flag
+- [Watching a project](docs/watching.md) — the server's web pages, for people
 - [API Reference](docs/api-reference.md) — server HTTP endpoints
 - [Specification](docs/spec.md) — formal event schema, sync protocol, identity model
 
@@ -84,6 +85,7 @@ internal/
   store/sqlite/      SQLite storage with migrations
   sync/              Sync protocol and engine
   server/            HTTP server (chi) with v2 query API
+  web/               Read-only pages for people, served by dits-server
   blob/              Content-addressed blob store
   crypto/            Ed25519 signing and verification
   cli/               Cobra CLI commands (work + issue)

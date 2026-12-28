@@ -276,7 +276,7 @@ All tables use `CREATE TABLE IF NOT EXISTS` for idempotent migration.
 
 ```
 cmd/dits       --> cli --> domain, store, sync, crypto, blob, project
-cmd/dits-server --> server --> domain, store, sync, blob, crypto
+cmd/dits-server --> server --> domain, store, sync, blob, crypto, web
 
 domain     --> (stdlib + oklog/ulid only)
 store      --> domain
@@ -284,7 +284,8 @@ store/sqlite --> domain, store
 sync       --> domain, store, crypto
 blob       --> (stdlib only)
 crypto     --> domain
-server     --> domain, store, sync, blob
+server     --> domain, store, sync, blob, web
+web        --> domain, store
 cli        --> domain, store, sync, blob, crypto, project
 project    --> domain, store, blob, crypto, store/sqlite
 ```

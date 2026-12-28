@@ -1,0 +1,20 @@
+{{define "page"}}
+<h1>All items</h1>
+<form class="find" action="/items" role="search">
+  <label for="q">Find in titles and descriptions</label>
+  <input id="q" name="q" type="search" value="{{.Query}}">
+  <button>Find</button>
+</form>
+{{if .Rows}}
+<p class="fresh">{{.Found}} item{{if ne .Found 1}}s{{end}}{{if .Query}} with “{{.Query}}”{{end}}, latest change first.{{if .More}} The first {{len .Rows}} are shown; search to find others.{{end}}</p>
+<div class="wide">
+<table>
+  <thead><tr><th scope="col">Item</th><th scope="col">State</th><th scope="col">Kind</th><th scope="col">Priority</th><th scope="col">Last change</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td>{{template "item" .}}</td><td>{{template "state" .State}}</td><td>{{.Kind}}</td><td>{{.Priority}}</td><td>{{when .When}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}<p class="empty">{{if .Query}}Nothing found for “{{.Query}}”.{{else}}There are no items yet.{{end}}</p>{{end}}
+{{end}}

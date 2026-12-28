@@ -1,0 +1,83 @@
+{{define "page"}}
+<h1 class="sum">
+  <span{{if .Needs}} class="alert"{{end}}><b>{{len .Needs}}</b> need{{if eq (len .Needs) 1}}s{{end}} a person</span>
+  <span><b>{{len .Working}}</b> in progress</span>
+  <span><b>{{.NextCount}}</b> ready</span>
+  <span><b>{{.WaitingCount}}</b> waiting</span>
+  <span><b>{{.DoneCount}}</b> finished</span>
+</h1>
+{{if not .Any}}
+<p class="empty">There is no work here yet. Add some with <code>dits work create "…"</code>, then <code>dits sync</code>.</p>
+{{else}}
+<p class="fresh">Last change {{when .Changed}}. This shows what has been synced to the server.</p>
+
+{{if .Needs}}
+<section class="needs" aria-labelledby="needs">
+  <h2 id="needs">Needs a person</h2>
+  <ul>
+  {{range .Needs}}
+    <li>
+      <p class="what"><strong>{{.What}}</strong>{{if .Who}} · {{.Who}}{{end}} · {{when .When}}</p>
+      {{template "item" .}}
+      {{with lead .Text}}<p class="text">{{.}}</p>{{end}}
+      {{range .Do}}<code class="do">{{.}}</code> {{end}}
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section aria-labelledby="working">
+  <h2 id="working">In progress</h2>
+  {{if .Working}}
+  <ul class="tasks">
+  {{range .Working}}
+    <li{{if .Quiet}} class="quiet"{{end}}>
+      <p class="who">{{.Who}}</p>
+      <div>
+        {{template "item" .}}
+        {{with lead .Last}}<p class="text">{{.}}</p>{{end}}
+        {{if .Progress}}<progress max="100" value="{{.Progress}}" aria-label="Progress">{{.Progress}}%</progress>{{end}}
+      </div>
+      <p class="times">
+        {{if .Heard.IsZero}}<span>No word yet</span>{{else}}<span>Last heard {{when .Heard}}</span>{{end}}
+        <span>Started {{when .Since}}</span>
+        <span>Lease ends in {{left .Until}}</span>
+      </p>
+    </li>
+  {{end}}
+  </ul>
+  {{else}}<p class="empty">Nobody is working on anything right now.</p>{{end}}
+</section>
+
+<div class="two">
+<section aria-labelledby="next">
+  <h2 id="next">Next</h2>
+  {{if .Next}}
+  <ol class="rows">
+  {{range .Next}}<li>{{template "item" .}}{{template "urgency" .Priority}}<br>{{template "state" .State}}</li>{{end}}
+  </ol>
+  {{if .MoreNext}}<p class="more"><a href="/items">{{.MoreNext}} more</a></p>{{end}}
+  {{else}}<p class="empty">Nothing can be picked up now.</p>{{end}}
+
+  {{if .Waiting}}
+  <h2>Waiting for other work</h2>
+  <ul class="rows">
+  {{range .Waiting}}<li>{{template "item" .}}{{template "urgency" .Priority}}<br>{{template "state" .State}}</li>{{end}}
+  </ul>
+  {{if .MoreWaiting}}<p class="more"><a href="/items">{{.MoreWaiting}} more</a></p>{{end}}
+  {{end}}
+</section>
+
+<section aria-labelledby="done">
+  <h2 id="done">Finished lately</h2>
+  {{if .Done}}
+  <ul class="rows">
+  {{range .Done}}<li>{{template "item" .}}<p class="what">{{if .By}}{{.By}} · {{end}}{{when .When}}</p>{{with lead .Text}}<p class="text">{{.}}</p>{{end}}</li>{{end}}
+  </ul>
+  {{if .MoreDone}}<p class="more"><a href="/items">{{.MoreDone}} more</a></p>{{end}}
+  {{else}}<p class="empty">Nothing yet.</p>{{end}}
+</section>
+</div>
+{{end}}
+{{end}}

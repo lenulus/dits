@@ -1,0 +1,5 @@
+{{define "state"}}<span class="state {{.Tone}}">{{.Text}}{{range $i, $on := .On}}{{if $i}},{{end}} <a class="id" href="{{$on.URL}}" title="{{$on.Title}}">{{$on.ID}}</a>{{end}}</span>{{end}}
+
+{{define "item"}}<a class="item" href="{{.URL}}"><span class="id">{{.ID}}</span> {{.Title}}</a>{{end}}
+
+{{define "urgency"}}{{if or (eq . "critical") (eq . "high")}} <span class="urgency">{{.}}</span>{{end}}{{end}}

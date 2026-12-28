@@ -35,23 +35,12 @@ work-loop skill walks through, but for humans driving DITS directly.
   SQLite (the store has no pub/sub); whether to ship as a separate
   binary or as a `dits tui` subcommand.
 
-### Web UI (`cmd/dits-web` or extending `dits-server`)
+### Changes from the browser
 
-A read-mostly browser view served either by a new binary against a
-local checkout, or as a set of HTML routes added to `dits-server` for
-the multi-actor case.
-
-- **Why:** Stakeholders who don't run a terminal still want to see
-  pending evals, retain/discard outcomes, and the event log of a given
-  work item.
-- **Shape:** Extend the existing `internal/server` v2 query API with
-  HTML routes, or build a small SPA against the JSON endpoints.
-- **What to reuse:** `internal/workops` for any mutation paths,
-  `internal/store` for queries (the v2 API already does this).
-- **Open question:** does a web UI imply server-side identity / auth?
-  Today DITS identity is per-actor and tied to the local `.dits/`
-  directory. A multi-user web UI changes that model — worth thinking
-  through before building.
+`dits-server` has read-only pages (`internal/web`, see `docs/watching.md`).
+Answering a review or unblocking an item there would need events signed by
+the person at the browser, whose key is in their local `.dits/` directory.
+The server must not sign for them.
 
 In all cases the test discipline is the same: anything that mutates
 state goes through `workops` and the existing `workops_test.go` pins

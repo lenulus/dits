@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · {{.Project}}</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<script src="/static/live.js" defer></script>
+<noscript><meta http-equiv="refresh" content="15"></noscript>
+</head>
+<body>
+<header class="top">
+  <a class="project" href="/">{{.Project}}</a>
+  <nav>
+    <a href="/"{{if eq .Page "overview"}} aria-current="page"{{end}}>Overview</a>
+    <a href="/items"{{if eq .Page "items"}} aria-current="page"{{end}}>All items</a>
+  </nav>
+  <p id="live" role="status" hidden></p>
+</header>
+<main id="page">
+{{template "page" .Data}}
+</main>
+</body>
+</html>

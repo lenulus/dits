@@ -173,6 +173,8 @@ dits-server --project DEMO &
 
 This serves only your machine. For others, add `--addr :8484` and an access token (`--token-file`), and `--admin <actor ID>` for whoever may share changes made with `dits meta`.
 
+Open <http://localhost:8484> in a browser to [watch the project](watching.md): who is working on what, and what needs you.
+
 From the client:
 
 ```bash

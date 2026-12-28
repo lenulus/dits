@@ -514,6 +514,8 @@ dits-server [flags]
 | `--signature-mode` | `reject` | `reject` refuses a sync if any new event has a signature that can't be verified, `warn` only logs it, `ignore` doesn't check |
 | `--token-file` | (none) | File holding an access token that clients must present. The `DITS_SERVER_TOKEN` environment variable works too. With neither, anyone who can reach the server can use it |
 
+Open the server's address in a browser to see what is going on: see [Watching a project](watching.md).
+
 The token is sent in plain text over `http://`. Put a TLS proxy in front of the server unless the network is trusted.
 
 A sync can carry up to 64 MiB of JSON. It takes effect as a whole or not at all.

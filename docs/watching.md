@@ -1,0 +1,16 @@
+# Watching a project
+
+`dits-server` has pages for people. Open its address in a browser, by default <http://localhost:8484>. There is nothing to install.
+
+**Overview** shows:
+
+- **Needs a person:** reviews, evals, plans and handoffs that wait for an answer, items that are blocked, failed or interrupted, and items that are done but not closed. The longest wait comes first, each with the commands that settle it.
+- **In progress:** who works on what, their latest checkpoint, when they were last heard from and when their lease ends. The times stand out once somebody has been silent for most of their lease: they may be stuck.
+- **Next:** what can be picked up, most important first, and below it what waits for other items.
+- **Finished lately:** what was done, by whom.
+
+**All items** lists everything and can be searched.
+
+The pages keep themselves up to date. They show only what has reached the server: what someone did without syncing is not there yet.
+
+They cannot change anything. Every change in DITS is signed with the key of whoever makes it, and a browser has none. To act on something, copy its command into a terminal in your project.
