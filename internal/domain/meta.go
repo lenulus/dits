@@ -77,6 +77,11 @@ type RelationType struct {
 	Inverse string `json:"inverse,omitempty"`
 }
 
+// DefaultLeaseSec is how long a lease lasts unless a policy says otherwise.
+// Agents often work longer than a few minutes between checkpoints, and once a
+// lease ends someone else can take over the work.
+const DefaultLeaseSec = 30 * 60
+
 type LeasePolicy struct {
 	WorkKindSlug       string `json:"work_kind_slug"`
 	DefaultDurationSec int    `json:"default_duration_sec"`
@@ -479,7 +484,7 @@ func DefaultMetaConfig(projectKey string) MetaConfig {
 			{Slug: "supersedes", Name: "Supersedes", Inverse: "superseded_by"},
 		},
 		LeasePolicies: []LeasePolicy{
-			{WorkKindSlug: "execution", DefaultDurationSec: 300, MaxDurationSec: 3600, MaxRenewals: 10},
+			{WorkKindSlug: "execution", DefaultDurationSec: DefaultLeaseSec, MaxDurationSec: 3600, MaxRenewals: 10},
 		},
 		ReviewPolicies: []ReviewPolicy{},
 	}

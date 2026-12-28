@@ -704,7 +704,7 @@ func DefaultMetaConfig(projectKey string) MetaConfig {
             {Slug: "supersedes", Name: "Supersedes", Inverse: "superseded_by"},
         },
         LeasePolicies: []LeasePolicy{
-            {WorkKindSlug: "execution", DefaultDurationSec: 300, MaxDurationSec: 3600, MaxRenewals: 10},
+            {WorkKindSlug: "execution", DefaultDurationSec: 1800, MaxDurationSec: 3600, MaxRenewals: 10},
         },
         ReviewPolicies: []ReviewPolicy{},
     }

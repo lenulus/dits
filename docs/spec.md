@@ -355,7 +355,7 @@ Eval is machine-performed assessment. Review is human-performed assessment. Eval
   "artifact_types": [{"slug": "log", "name": "Log"}],
   "evidence_types": [{"slug": "observation", "name": "Observation"}],
   "relation_types": [{"slug": "blocks", "name": "Blocks", "inverse": "blocked_by"}],
-  "lease_policies": [{"work_kind_slug": "execution", "default_duration_sec": 300, "max_duration_sec": 3600, "max_renewals": 10}],
+  "lease_policies": [{"work_kind_slug": "execution", "default_duration_sec": 1800, "max_duration_sec": 3600, "max_renewals": 10}],
   "review_policies": []
 }
 ```

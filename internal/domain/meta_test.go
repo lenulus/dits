@@ -89,7 +89,7 @@ func TestMetaConfig_GetLeasePolicy(t *testing.T) {
 	m := DefaultMetaConfig("TEST")
 	lp := m.GetLeasePolicy("execution")
 	require.NotNil(t, lp)
-	assert.Equal(t, 300, lp.DefaultDurationSec)
+	assert.Equal(t, 1800, lp.DefaultDurationSec)
 	assert.Equal(t, 3600, lp.MaxDurationSec)
 	assert.Equal(t, 10, lp.MaxRenewals)
 

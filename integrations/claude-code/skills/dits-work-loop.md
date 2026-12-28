@@ -26,7 +26,7 @@ work item to completion. Every step maps to a single MCP tool call.
    `dits_work_checkpoint id=<ID> summary="..." progress=0.25` (or
    whatever fraction). Checkpoints are what a resuming agent reads to
    pick up where you left off.
-   Leases are short (5 minutes by default). Checkpoints renew yours. If
+   Leases expire (after 30 minutes by default). Checkpoints renew yours. If
    you won't checkpoint for a while, such as during a long build or test
    run, first call `dits_work_lease_renew id=<ID>` with a
    `duration_secs` that covers it. If the lease has expired, lease the

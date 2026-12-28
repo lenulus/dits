@@ -176,7 +176,7 @@ A main text shown as an argument, such as the summary of `checkpoint`, can also 
 dits work lease <id>
 ```
 
-Leases a work item. Duration determined by meta lease policy for the work kind (default 300s). Fails if already leased.
+Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased.
 
 An attempt still running when its lease ends was interrupted. The item is ready again, and shows in the inbox of whoever was working on it:
 - If they lease it, the same attempt goes on, without another `start`.
@@ -188,7 +188,7 @@ An attempt still running when its lease ends was interrupted. The item is ready 
 dits work lease-renew <id> [--duration <30m>]
 ```
 
-Extends your active lease to `--duration` from now (default: the kind's lease policy, 300s). Never shortens a lease. Fails if the lease has expired or belongs to another actor, or if it would exceed the policy's `max_duration_sec` (per renewal) or `max_renewals`. Kinds without a policy allow up to 3600s per renewal and any number of renewals.
+Extends your active lease to `--duration` from now (default: the kind's lease policy, or 1800s). Never shortens a lease. Fails if the lease has expired or belongs to another actor, or if it would exceed the policy's `max_duration_sec` (per renewal) or `max_renewals`. Kinds without a policy allow up to 3600s per renewal and any number of renewals.
 
 ### dits work lease-release
 

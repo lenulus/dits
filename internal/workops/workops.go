@@ -827,7 +827,7 @@ func (w *WorkOps) leasePolicy(ctx context.Context, kind string) domain.LeasePoli
 			return *p
 		}
 	}
-	return domain.LeasePolicy{DefaultDurationSec: 300, MaxDurationSec: 3600}
+	return domain.LeasePolicy{DefaultDurationSec: domain.DefaultLeaseSec, MaxDurationSec: 3600}
 }
 
 // LeaseRenew extends the caller's active lease to durationSec from now, or by

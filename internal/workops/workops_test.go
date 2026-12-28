@@ -294,15 +294,15 @@ func TestLeaseRenew(t *testing.T) {
 	res, err = w.LeaseRenew(ctx, id, -1)
 	wantErr(res, err, "positive")
 
-	res, err = w.LeaseRenew(ctx, id, 1800)
+	res, err = w.LeaseRenew(ctx, id, 2400)
 	if err != nil {
 		t.Fatalf("renew: %v", err)
 	}
 	if res.LeaseID != leased.LeaseID {
 		t.Errorf("renewal changed the lease ID: %s -> %s", leased.LeaseID, res.LeaseID)
 	}
-	if left := time.Until(res.LeaseExpiresAt); left < 29*time.Minute || left > 30*time.Minute {
-		t.Errorf("expected about 30m left, got %s", left)
+	if left := time.Until(res.LeaseExpiresAt); left < 39*time.Minute || left > 40*time.Minute {
+		t.Errorf("expected about 40m left, got %s", left)
 	}
 	stored, err := w.Proj.DB.GetWorkItem(ctx, id)
 	if err != nil {
@@ -323,7 +323,7 @@ func TestLeaseRenew(t *testing.T) {
 
 	// The policy allows 10 renewals; one is used.
 	for i := 2; i <= 10; i++ {
-		if _, err := w.LeaseRenew(ctx, id, 1800+i); err != nil {
+		if _, err := w.LeaseRenew(ctx, id, 2400+i); err != nil {
 			t.Fatalf("renewal %d: %v", i, err)
 		}
 	}
@@ -344,7 +344,7 @@ func TestLeaseRenew(t *testing.T) {
 	if _, err := w.Lease(ctx, id); err != nil {
 		t.Fatalf("re-lease: %v", err)
 	}
-	if _, err := w.LeaseRenew(ctx, id, 600); err != nil {
+	if _, err := w.LeaseRenew(ctx, id, 2400); err != nil {
 		t.Fatalf("renew after re-lease: %v", err)
 	}
 }

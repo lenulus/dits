@@ -14,7 +14,7 @@ import (
 var workLeaseCmd = &cobra.Command{
 	Use:        "lease <id>",
 	Short:      "Claim an item so nobody else works on it, until the lease expires",
-	Long:       "Claim an item so nobody else works on it. The lease lasts 5 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.",
+	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.",
 	SuggestFor: []string{"claim", "take", "acquire", "pick"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
