@@ -88,16 +88,16 @@ func TestServerSmoke(t *testing.T) {
 		t.Fatalf("created item not present in list output: %s", body)
 	}
 
-	// 4. dits_meta_show — exercises a read-only annotated tool.
+	// 4. dits_project_show — exercises a read-only annotated tool.
 	metaReq := mcp.CallToolRequest{}
-	metaReq.Params.Name = "dits_meta_show"
+	metaReq.Params.Name = "dits_project_show"
 	metaReq.Params.Arguments = map[string]any{}
 	res, err = cli.CallTool(ctx, metaReq)
 	if err != nil {
-		t.Fatalf("dits_meta_show: %v", err)
+		t.Fatalf("dits_project_show: %v", err)
 	}
 	if res.IsError {
-		t.Fatalf("dits_meta_show returned error: %s", contentString(res))
+		t.Fatalf("dits_project_show returned error: %s", contentString(res))
 	}
 	if !strings.Contains(contentString(res), "TEST") {
 		t.Fatalf("meta output missing project key: %s", contentString(res))

@@ -131,20 +131,42 @@ for the field schema and level discipline.
 Read-only tools (marked with the MCP `readOnlyHint` annotation so Claude
 Code's permission UI can auto-allow them):
 
-`dits_work_list`, `dits_work_show`, `dits_work_events`, `dits_meta_show`,
-`dits_identity_show`, `dits_work_inbox`.
+`dits_work_inbox`, `dits_work_list`, `dits_work_show`, `dits_work_events`,
+`dits_project_show`.
 
 Mutating tools (gated by the usual permission prompt):
 
-`dits_work_create`, `dits_work_lease`, `dits_work_plan`, `dits_work_plan_accept`, `dits_work_plan_reject`,
-`dits_work_handoff_accept`, `dits_work_handoff_reject`, `dits_work_review`,
-`dits_work_review_complete`, `dits_work_lease_renew`, `dits_work_lease_release`,
-`dits_work_start`, `dits_work_checkpoint`, `dits_work_complete`,
-`dits_work_fail`, `dits_work_observe`, `dits_work_finding`,
-`dits_work_attach`, `dits_work_download`, `dits_work_eval_request`, `dits_work_eval_complete`,
-`dits_work_retain`, `dits_work_discard`, `dits_work_handoff`,
-`dits_work_link`, `dits_work_status`, `dits_work_priority`, `dits_work_assign`,
-`dits_work_comment`, `dits_work_block`, `dits_work_unblock`,
-`dits_work_close`, `dits_work_reopen`, `dits_sync`.
+| Tool | For |
+|---|---|
+| `dits_work_lease` | claim an item; renew or release the lease |
+| `dits_work_start`, `dits_work_checkpoint`, `dits_work_complete`, `dits_work_fail` | an attempt at it |
+| `dits_work_note` | a comment, observation, finding, or taking a finding back |
+| `dits_work_attach`, `dits_work_download` | files |
+| `dits_work_create`, `dits_work_update`, `dits_work_link`, `dits_work_block`, `dits_work_close` | organizing; `dits_work_update` sets priority, status and who is responsible, and `dits_work_close` also reopens |
+| `dits_work_ask` | a handoff, plan, review or eval that others have to answer |
+| `dits_work_answer` | the answer to one of these |
+| `dits_work_outcome` | retain or discard an attempt or file |
+| `dits_sync` | sending and getting changes |
+
+`dits_work_ask` and `dits_work_answer` are separate so that you can let an agent
+ask for a verdict without letting it give one. `dits_work_answer` also records
+what a person decided in a review: keep its permission prompt if that matters
+to you.
 
 All tool results are structured JSON.
+
+### Tools with other names before
+
+| Before | Now |
+|---|---|
+| `meta_show`, `identity_show` | `dits_project_show` |
+| `lease_renew`, `lease_release` | `dits_work_lease` with `action` |
+| `comment`, `observe`, `finding` | `dits_work_note` with `kind` |
+| `priority`, `status`, `assign` | `dits_work_update` |
+| `unblock`, `reopen` | `dits_work_block` with `blocked=false`, `dits_work_close` with `reopen=true` |
+| `handoff`, `plan`, `review`, `eval_request` | `dits_work_ask` with `kind` |
+| `handoff_accept`, `handoff_reject`, `plan_accept`, `plan_reject`, `review_complete`, `eval_complete` | `dits_work_answer` with `kind` and `verdict` |
+| `retain`, `discard` | `dits_work_outcome` with `decision` |
+
+If you copied the skills and agents, copy them again, and change these names in
+agents of your own and in permission rules.

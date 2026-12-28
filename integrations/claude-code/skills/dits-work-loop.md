@@ -28,7 +28,7 @@ work item to completion. Every step maps to a single MCP tool call.
    pick up where you left off.
    Leases expire (after 30 minutes by default). Checkpoints renew yours. If
    you won't checkpoint for a while, such as during a long build or test
-   run, first call `dits_work_lease_renew id=<ID>` with a
+   run, first call `dits_work_lease id=<ID> action=renew` with a
    `duration_secs` that covers it. If the lease has expired, lease the
    item again; if someone else now holds it, stop working on it.
 5. **Attach artifacts.** Any file you produce (logs, diffs, reports)
@@ -40,12 +40,12 @@ work item to completion. Every step maps to a single MCP tool call.
    - On failure: `dits_work_fail id=<ID> error="..." retryable=true`.
      Use `retryable=false` only if another attempt can't succeed: the item
      then leaves the ready queue until someone reopens it.
-7. **Eval (if applicable).** For work that needs grading, emit
-   `dits_work_eval_request id=<ID> scope="..." subject_kind=attempt
-   subject=<attempt_id>` and stop. A judge agent (see
+7. **Eval (if applicable).** For work that needs grading, call
+   `dits_work_ask id=<ID> kind=eval text="what to judge"
+   subject_kind=attempt subject=<attempt_id>` and stop. A judge agent (see
    `dits-eval-judge`) will complete it.
 8. **Release the lease if you failed.** Completing or closing releases
-   it; after a failure, `dits_work_lease_release id=<ID>` lets others
+   it; after a failure, `dits_work_lease id=<ID> action=release` lets others
    act on the item. Completed work returns to the ready queue only if
    it is judged `fail`/`partial`, discarded, or reopened.
 

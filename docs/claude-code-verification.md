@@ -25,7 +25,7 @@ go test ./...
 
 - Spins up an in-process `mcp-go` client against a temp DITS project.
 - Exercises `initialize` → `tools/call` for `dits_work_list` (empty),
-  `dits_work_create`, `dits_work_list` (non-empty), `dits_meta_show`,
+  `dits_work_create`, `dits_work_list` (non-empty), `dits_project_show`,
   and the `dits_sync` no-remote error path.
 - Confirms read-only annotations are carried through to `tools/list`.
 
@@ -61,7 +61,7 @@ dits work create --title "smoke item" --kind task
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"0.0.1"}}}'
   printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dits_work_list","arguments":{"ready":true}}}'
-  printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dits_meta_show","arguments":{}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dits_project_show","arguments":{}}}'
 } | dits-mcp --project "$TMP" \
             --log-level=debug \
             --log-file=/tmp/mcp-verify.log
@@ -175,8 +175,8 @@ dits work create --kind execution --title "needs review" --body "..."
 1. In the worker window: "work the queue". Worker leases, executes,
    completes, then emits `eval-request`.
 2. In the judge window: "review pending evals". Judge calls
-   `dits_work_list` filtered to items with pending evals, inspects via
-   `dits_work_show`, and emits `eval-complete` with `verdict: fail`.
+   `dits_work_inbox`, which lists the pending evals, inspects via
+   `dits_work_show`, and calls `dits_work_answer` with `verdict: fail`.
 3. Back to the worker window: confirm the worker (via the work-loop
    skill's retry branch) detects the failed eval, starts a new attempt,
    and tries again.
