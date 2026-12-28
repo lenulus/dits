@@ -102,7 +102,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 		}
 		for _, a := range wi.Attempts {
 			if a.Status == "running" && a.Authoritative {
-				return fmt.Errorf("cannot start execution: attempt %s is already running", a.AttemptID)
+				return fmt.Errorf("cannot start execution: attempt %s is already running; carry on with it, or end it with fail before starting another", a.AttemptID)
 			}
 		}
 

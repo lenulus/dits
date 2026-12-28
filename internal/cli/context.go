@@ -23,10 +23,7 @@ func indent(text string) string {
 	return "      " + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n      ")
 }
 
-// itemRef names an item so that its ID need not be looked up.
-func itemRef(wi *domain.WorkItem) string {
-	return fmt.Sprintf("%s %q (%s)", workItemDisplayID(wi), wi.Title, wi.Status)
-}
+func itemRef(wi *domain.WorkItem) string { return workops.ItemRef(wi) }
 
 func waitingRefs(q *domain.Queue, id domain.WorkItemID) []string {
 	var refs []string
@@ -36,29 +33,19 @@ func waitingRefs(q *domain.Queue, id domain.WorkItemID) []string {
 	return refs
 }
 
-// relationLines lists an item's relations, those recorded on the other item
-// included.
-func relationLines(q *domain.Queue, wi *domain.WorkItem) []string {
-	var lines []string
-	for _, r := range q.Relations(wi.ID) {
-		target := string(r.TargetWorkItem)
-		if other := q.Item(r.TargetWorkItem); other != nil {
-			target = itemRef(other)
-		}
-		lines = append(lines, r.Type+" "+target)
-	}
-	return lines
-}
-
 // stateNote says why an unfinished item cannot be picked up or, if it can,
-// how many others cannot start before it is done.
+// what to know before starting it.
 func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 	waiting := q.WaitingFor(wi.ID)
 	switch {
 	case q.IsDone(wi):
 		return ""
 	case wi.LeaseHolder != nil:
-		return fmt.Sprintf("leased by %s until %s", actorName(*wi.LeaseHolder, me), wi.LeaseExpiresAt.Format(time.TimeOnly))
+		what := "leased by"
+		if wi.CurrentAttempt != nil {
+			what = "in progress by"
+		}
+		return fmt.Sprintf("%s %s until %s", what, actorName(*wi.LeaseHolder, me), wi.LeaseExpiresAt.Format(time.TimeOnly))
 	case wi.Blocked:
 		return "blocked: " + wi.BlockedReason
 	case wi.CompletedAttempt != nil:
@@ -72,13 +59,17 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 		}
 		return "waits for " + strings.Join(ids, ", ")
 	}
-	if n := len(q.HoldsUp(wi.ID)); n > 0 {
-		if n == 1 {
-			return "1 other item waits for this"
-		}
-		return fmt.Sprintf("%d other items wait for this", n)
+	var notes []string
+	if a := wi.Interrupted(); a != nil {
+		notes = append(notes, "started by "+actorName(a.ActorID, me)+", then interrupted")
 	}
-	return ""
+	switch n := len(q.HoldsUp(wi.ID)); {
+	case n == 1:
+		notes = append(notes, "1 other item waits for this")
+	case n > 1:
+		notes = append(notes, fmt.Sprintf("%d other items wait for this", n))
+	}
+	return strings.Join(notes, "; ")
 }
 
 // readyAfter lists the items that are ready now and were not in before.
@@ -108,7 +99,7 @@ func percent(p float64) string {
 var workGroups = []struct{ title, commands string }{
 	{"Find work:", "inbox ready list show"},
 	{"Do work:", "lease start checkpoint complete fail close reopen lease-renew lease-release"},
-	{"Record what you learn:", "comment observe finding attach detach"},
+	{"Record what you learn:", "comment observe finding attach download detach"},
 	{"Plan and organize:", "create priority link unlink block unblock status assign unassign label-add label-remove"},
 	{"Ask others, and answer them:", "handoff handoff-accept handoff-reject plan plan-accept plan-reject review review-complete " +
 		"eval-request eval-complete retain discard"},

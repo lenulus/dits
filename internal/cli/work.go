@@ -39,12 +39,7 @@ func openWorkOps() (*workops.WorkOps, error) {
 	return w, nil
 }
 
-func workItemDisplayID(wi *domain.WorkItem) string {
-	if wi.SharedID != "" {
-		return string(wi.SharedID)
-	}
-	return string(wi.ID)
-}
+func workItemDisplayID(wi *domain.WorkItem) string { return workops.DisplayID(wi) }
 
 func resolveWI(ctx context.Context, w *workops.WorkOps, ref string) (*domain.WorkItem, error) {
 	return w.ResolveWorkItem(ctx, ref)
@@ -178,7 +173,7 @@ var workPriorityCmd = &cobra.Command{
 // printItems prints items as a table or as JSON.
 func printItems(cmd *cobra.Command, w *workops.WorkOps, q *domain.Queue, items []domain.WorkItem, none string) error {
 	if jsonOutput(cmd) {
-		return printItemsJSON(q, items)
+		return printJSON(workops.ItemViews(q, items))
 	}
 	if len(items) == 0 {
 		fmt.Println(none)
@@ -218,7 +213,7 @@ var workShowCmd = &cobra.Command{
 			return err
 		}
 		if jsonOutput(cmd) {
-			return printItemJSON(q, *wi)
+			return printJSON(workops.ItemView{Item: *wi, Queue: q})
 		}
 
 		id := workItemDisplayID(wi)
@@ -244,8 +239,11 @@ var workShowCmd = &cobra.Command{
 		if wi.CurrentAttempt != nil {
 			fmt.Printf("Attempt:   %s\n", *wi.CurrentAttempt)
 		}
-		if wi.CompletedAttempt != nil {
-			fmt.Printf("Completed: %s (not in the ready queue)\n", *wi.CompletedAttempt)
+		if a := wi.Interrupted(); a != nil {
+			fmt.Printf("Interrupted: the lease of %s ended during this attempt. To carry on: dits work lease %s\n", actorName(a.ActorID, me), id)
+		}
+		if wi.CompletedAttempt != nil && !q.IsDone(wi) {
+			fmt.Printf("Completed: %s (not closed yet; dits work reopen %s to have it redone)\n", *wi.CompletedAttempt, id)
 		}
 		if wi.FailedAttempt != nil {
 			fmt.Printf("Failed:    %s, not retryable (not in the ready queue until reopened)\n", *wi.FailedAttempt)
@@ -264,7 +262,7 @@ var workShowCmd = &cobra.Command{
 			}
 			fmt.Printf("Assigned:  %s\n", strings.Join(assignees, ", "))
 		}
-		if lines := relationLines(q, wi); len(lines) > 0 {
+		if lines := workops.RelationLines(q, wi); len(lines) > 0 {
 			fmt.Printf("\nRelations:\n  %s\n", strings.Join(lines, "\n  "))
 		}
 		if wi.Body != "" {
@@ -272,7 +270,7 @@ var workShowCmd = &cobra.Command{
 		}
 
 		if len(wi.Artifacts) > 0 {
-			fmt.Printf("\n--- Artifacts (%d) ---\n", len(wi.Artifacts))
+			fmt.Printf("\n--- Artifacts (%d), get one with: dits work download %s <file or ID> ---\n", len(wi.Artifacts), id)
 			for _, a := range wi.Artifacts {
 				t := a.ArtifactType
 				if t == "" {
@@ -698,4 +696,40 @@ func init() {
 	workCommentCmd.Flags().StringP("body", "b", "", "Comment body (required)")
 	workCommentCmd.MarkFlagRequired("body")
 	takesText(workCommentCmd, "body")
+}
+
+var workDownloadCmd = &cobra.Command{
+	Use:   "download <id> [file or artifact ID]",
+	Short: "Save a file attached to an item",
+	Long: "Save a file attached to an item in the current directory, or where --output says. " +
+		"The file can be left out if the item has only one. Existing files are not overwritten.",
+	SuggestFor: []string{"get-artifact", "fetch", "artifact"},
+	Args:       cobra.RangeArgs(1, 2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dest, _ := cmd.Flags().GetString("output")
+		w, err := openWorkOps()
+		if err != nil {
+			return err
+		}
+		defer w.Shutdown()
+		ctx := context.Background()
+		wi, err := resolveWI(ctx, w, args[0])
+		if err != nil {
+			return err
+		}
+		ref := ""
+		if len(args) > 1 {
+			ref = args[1]
+		}
+		path, err := w.Download(ctx, wi.ID, ref, dest)
+		if err != nil {
+			return err
+		}
+		return report(cmd, wi, map[string]any{"path": path}, "Saved %s\n", path)
+	},
+}
+
+func init() {
+	workDownloadCmd.Flags().StringP("output", "o", "", "File or directory to save to (default: the current directory)")
+	workCmd.AddCommand(workDownloadCmd)
 }

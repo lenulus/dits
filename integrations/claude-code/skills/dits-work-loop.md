@@ -20,6 +20,8 @@ work item to completion. Every step maps to a single MCP tool call.
    got it first), go back to step 1.
 3. **Start an attempt.** `dits_work_start id=<ID>`. Store the returned
    `attempt_id`; you'll need it for checkpoint/complete/fail.
+   Skip this if the lease shows an interrupted attempt of your own
+   (`CurrentAttempt`): it goes on.
 4. **Work in chunks.** After each meaningful chunk of progress call
    `dits_work_checkpoint id=<ID> summary="..." progress=0.25` (or
    whatever fraction). Checkpoints are what a resuming agent reads to

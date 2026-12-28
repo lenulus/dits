@@ -78,10 +78,24 @@ func init() {
 		review, _ := cmd.Flags().GetString("review-id")
 		verdict, _ := cmd.Flags().GetString("verdict")
 		comment, _ := cmd.Flags().GetString("comment")
-		if _, err := w.ReviewComplete(ctx, wi.ID, domain.ReviewID(review), verdict, comment); err != nil {
+		updated, err := w.ReviewComplete(ctx, wi.ID, domain.ReviewID(review), verdict, comment)
+		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"verdict": verdict}, "Review of %s: %s\n", workItemDisplayID(wi), verdict)
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return err
+		}
+		next := "The item stays open.\n"
+		switch {
+		case q.IsDone(updated):
+			next = ""
+		case updated.CompletedAttempt != nil:
+			next = "Next: " + closingAdvice(q, updated) + "\n"
+		case wi.CompletedAttempt != nil:
+			next = "It is back in the ready queue, to be redone.\n"
+		}
+		return report(cmd, wi, map[string]any{"verdict": verdict}, "Review of %s: %s\n%s", workItemDisplayID(wi), verdict, next)
 	})
 	reviewComplete.Flags().String("review-id", "", "Review ID (default: the only pending review)")
 	reviewComplete.Flags().String("verdict", "", "approve, request_changes or reject (required)")

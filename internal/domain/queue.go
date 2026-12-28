@@ -191,7 +191,7 @@ func (m *MetaConfig) IsDone(wi *WorkItem) bool {
 // Ask is something an item is waiting for a particular actor to do.
 type Ask struct {
 	Item *WorkItem
-	Kind string // handoff, plan, review, result, lease or assignment
+	Kind string // handoff, plan, review, result, lease, interrupted or assignment
 	ID   string // of the handoff, plan or review
 	From ActorID
 	Text string
@@ -199,8 +199,8 @@ type Ask struct {
 }
 
 // Asks lists what is waiting on an actor: handoffs to them, plans and reviews
-// that others want answered, results of items they created or completed, and
-// unfinished items they hold or are assigned.
+// that others want answered, results of items they created or completed, their
+// interrupted attempts, and unfinished items they hold or are assigned.
 func (q *Queue) Asks(me ActorID) []Ask {
 	var out []Ask
 	for i := range q.items {
@@ -232,9 +232,27 @@ func (q *Queue) Asks(me ActorID) []Ask {
 			}
 		case wi.LeaseHolder != nil && *wi.LeaseHolder == me:
 			out = append(out, Ask{Item: wi, Kind: "lease"})
+		case wi.Interrupted() != nil && wi.Interrupted().ActorID == me:
+			out = append(out, Ask{Item: wi, Kind: "interrupted", ID: string(wi.Interrupted().AttemptID), Text: wi.LastCheckpoint()})
 		case slices.Contains(wi.Assignees, me):
 			out = append(out, Ask{Item: wi, Kind: "assignment"})
 		}
 	}
 	return out
+}
+
+// Interrupted returns an attempt left running after its lease ended, or nil.
+func (wi *WorkItem) Interrupted() *ExecutionAttempt {
+	if wi.LeaseHolder != nil || wi.CurrentAttempt == nil {
+		return nil
+	}
+	return findAttemptInSlice(wi.Attempts, *wi.CurrentAttempt)
+}
+
+// LastCheckpoint returns the text of the latest checkpoint, or "".
+func (wi *WorkItem) LastCheckpoint() string {
+	if n := len(wi.Checkpoints); n > 0 {
+		return wi.Checkpoints[n-1].Summary
+	}
+	return ""
 }

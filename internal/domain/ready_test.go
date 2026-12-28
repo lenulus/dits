@@ -39,12 +39,14 @@ func TestIsReady_Leased(t *testing.T) {
 	assert.False(t, IsReady(wi, openStatuses))
 }
 
-func TestIsReady_RunningAttempt(t *testing.T) {
+// An attempt still running without a lease was cut off: someone must be able to
+// find the item and carry on.
+func TestIsReady_InterruptedAttempt(t *testing.T) {
 	wi := readyWorkItem()
 	wi.Attempts = []ExecutionAttempt{
 		{AttemptID: "atp_001", Status: "running", Authoritative: true},
 	}
-	assert.False(t, IsReady(wi, openStatuses))
+	assert.True(t, IsReady(wi, openStatuses))
 }
 
 func TestIsReady_CompletedAttempt(t *testing.T) {
@@ -113,7 +115,7 @@ func TestReadiness_AfterCompletion(t *testing.T) {
 		{"reopened", []step{reopen}, true},
 		{"status set open", []step{{EventWorkStatusSet, StatusSetPayload{To: "open"}}}, true},
 		{"commented", []step{{EventWorkCommented, CommentPayload{Body: "x"}}}, false},
-		{"rework running", []step{eval("fail", "attempt", "atp_1"), start("atp_2")}, false},
+		{"rework interrupted", []step{eval("fail", "attempt", "atp_1"), start("atp_2")}, true},
 		{"rework failed, retryable", []step{reopen, start("atp_2"), fail("atp_2", true)}, true},
 		{"rework failed for good", []step{reopen, start("atp_2"), fail("atp_2", false)}, false},
 		{"failed for good, reopened", []step{reopen, start("atp_2"), fail("atp_2", false), reopen}, true},

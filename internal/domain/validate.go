@@ -41,7 +41,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if !meta.HasLabel(p.LabelSlug) {
-			return fmt.Errorf("%w (add one with: dits meta label add --slug %s)",
+			return fmt.Errorf("%w (add one with: dits meta label add %s)",
 				unknownSlug("label", p.LabelSlug, meta.Labels, func(l Label) string { return l.Slug }), p.LabelSlug)
 		}
 

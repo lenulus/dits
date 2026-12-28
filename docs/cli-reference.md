@@ -152,16 +152,19 @@ dits work unlink <id> <relation-type> <target-id>
 
 Relation type is validated against meta config. Default types: `blocks`, `blocked_by`, `depends_on`, `parent_of`, `child_of`, `relates_to`, `duplicates`, `derived_from`, `supersedes`.
 
-### dits work attach / detach
+### dits work attach / download / detach
 
 ```
 dits work attach <id> <file-path>
+dits work download <id> [<file or artifact ID>] [--output <file or directory>]
 dits work detach <id> <artifact-id>
 ```
 
 Computes SHA256 hash, stores blob locally, creates `artifact_added` event. Max file size: 50MB.
 
 ---
+
+`download` saves a file that someone attached. The file can be left out if the item has only one. Existing files are not overwritten.
 
 ## Coordination Commands
 
@@ -174,6 +177,10 @@ dits work lease <id>
 ```
 
 Leases a work item. Duration determined by meta lease policy for the work kind (default 300s). Fails if already leased.
+
+An attempt still running when its lease ends was interrupted. The item is ready again, and shows in the inbox of whoever was working on it:
+- If they lease it, the same attempt goes on, without another `start`.
+- If someone else leases it, the interrupted attempt is marked `abandoned`, and they start their own.
 
 ### dits work lease-renew
 
@@ -383,7 +390,7 @@ Displays project key, version, work kinds, workflows, labels, priorities, artifa
 ### dits meta label add / remove / list
 
 ```
-dits meta label add --slug <slug> [--name <name>] [--color <hex>]
+dits meta label add <slug> [--name <name>] [--color <hex>]
 dits meta label remove <slug>
 dits meta label list
 ```

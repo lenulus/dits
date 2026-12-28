@@ -4,7 +4,8 @@ package domain
 // A work item is ready when:
 //   - Not blocked
 //   - No active lease holder (unleased or expired — caller must handle expiry before calling)
-//   - No running authoritative attempt
+//     An attempt still running without a lease was interrupted: whoever ran it
+//     stopped, so the item is ready for someone to carry on.
 //   - No completed attempt whose result stands. Finished work stays out of the
 //     queue until it is sent back: a fail/partial eval, a discard, a reopen, or
 //     an explicit status change
@@ -26,13 +27,6 @@ func IsReady(wi *WorkItem, openStatuses []string) bool {
 	// Leased work items are not ready (caller should clear expired leases first).
 	if wi.LeaseHolder != nil {
 		return false
-	}
-
-	// Running authoritative attempts block readiness.
-	for _, a := range wi.Attempts {
-		if a.Status == "running" && a.Authoritative {
-			return false
-		}
 	}
 
 	// Finished work awaits judgment or closing, not another worker.

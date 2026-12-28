@@ -39,6 +39,7 @@ func NewServer(cfg Config) *server.MCPServer {
 		"dits-mcp",
 		"0.1.0",
 		server.WithToolCapabilities(true),
+		server.WithInstructions(instructions),
 	)
 	registerTools(s, cfg)
 	return s
@@ -50,6 +51,12 @@ func Serve(cfg Config) error {
 }
 
 // --- helpers for tool construction ---
+
+// newTool is mcp.NewTool for tools that destroy nothing: every change is an
+// event that adds to an item's history. The library assumes the opposite.
+func newTool(name string, opts ...mcp.ToolOption) mcp.Tool {
+	return mcp.NewTool(name, append([]mcp.ToolOption{mcp.WithDestructiveHintAnnotation(false)}, opts...)...)
+}
 
 func readOnly() mcp.ToolOption {
 	return mcp.WithReadOnlyHintAnnotation(true)

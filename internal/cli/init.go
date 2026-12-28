@@ -11,7 +11,8 @@ import (
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Initialize a new DITS project",
+	Short: "Set up a project here, new or shared",
+	Long:  "Set up a project in this directory. To join one that others share through a server, use the same key, then run: dits remote set <url>, and dits sync",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		projectKey, _ := cmd.Flags().GetString("project")
 		if projectKey == "" {
@@ -31,6 +32,8 @@ var initCmd = &cobra.Command{
 		defer proj.DB.Close()
 
 		fmt.Printf("Initialized DITS project '%s' in %s\n", projectKey, dir)
+		fmt.Printf("You are %s here. Others need this ID to hand you work.\n", proj.Config.ActorID)
+		fmt.Println("To share the project, everyone runs init with the same key, then: dits remote set <url>, and dits sync")
 		return nil
 	},
 }

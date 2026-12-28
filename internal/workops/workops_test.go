@@ -743,3 +743,74 @@ func TestCreateWithRelationsAndPriority(t *testing.T) {
 		t.Errorf("got %+v", wi)
 	}
 }
+
+func TestTakingOverInterruptedWork(t *testing.T) {
+	w := newTestOps(t)
+	ctx := context.Background()
+	res, err := w.CreateWorkItem(ctx, "task", "T", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.WorkItem.ID
+	start := func() *domain.WorkItem {
+		t.Helper()
+		if _, err := w.Lease(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		s, err := w.Start(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.WorkItem
+	}
+	start()
+	if _, err := w.LeaseRelease(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	w.Proj.Config.ActorID = "actor_other"
+	wi := start()
+	if len(wi.Attempts) != 2 || wi.Attempts[0].Status != "abandoned" || wi.Attempts[1].Status != "running" {
+		t.Errorf("attempts: %+v", wi.Attempts)
+	}
+	wi, err = w.Complete(ctx, id, "done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wi.Interrupted() != nil || wi.CompletedAttempt == nil {
+		t.Errorf("the first attempt still counts as interrupted: %+v", wi)
+	}
+}
+
+// The file name comes from whoever attached the file.
+func TestDownloadStaysInTheDirectory(t *testing.T) {
+	w := newTestOps(t)
+	ctx := context.Background()
+	for i, name := range []string{"../../evil.txt", "/etc/evil.txt", `..\evil.txt`, "..", ""} {
+		res, err := w.CreateWorkItem(ctx, "task", "T", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(t.TempDir(), "f")
+		if err := os.WriteFile(src, []byte{byte(i)}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		att, err := w.Attach(ctx, res.WorkItem.ID, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Rename it as a hostile peer could.
+		wi := att.WorkItem
+		wi.Artifacts[0].Filename = name
+		if err := w.Proj.DB.UpsertWorkItem(ctx, wi); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		path, err := w.Download(ctx, wi.ID, "", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Dir(path) != dir {
+			t.Errorf("%q was saved as %s", name, path)
+		}
+	}
+}

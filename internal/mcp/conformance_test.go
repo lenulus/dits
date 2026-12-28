@@ -36,8 +36,7 @@ import (
 //   - a blocked item                → not ready
 //   - a closed item                 → not ready
 //   - an item with a running attempt (lease released afterwards) →
-//     not ready (this is the case the SQL-only filter misses and the
-//     reason the v2 handler now applies domain.IsReady in Go)
+//     ready: it was interrupted, and someone can carry on
 func TestReadyFilterConformance(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -82,11 +81,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	}
 
 	// 5. running-attempt — create, lease, start, then RELEASE the lease.
-	//    What's left: an open, unblocked, unleased item with a running
-	//    authoritative attempt. The SQL ready filter (which only checks
-	//    lease_holder IS NULL) would call this ready; domain.IsReady
-	//    would not. This is the case the v2 handler's switch from SQL
-	//    pushdown to a domain.IsReady post-pass exists to catch.
+	//    The worker is gone, so the item must be offered again.
 	running, err := w.CreateWorkItem(ctx, "task", "running", "", nil)
 	if err != nil {
 		t.Fatalf("create running: %v", err)
@@ -171,10 +166,10 @@ func TestReadyFilterConformance(t *testing.T) {
 			expected[string(wi.ID)] = true
 		}
 	}
-	// Sanity: only the plain and rejected items should be ready.
-	if !expected[string(plain.WorkItem.ID)] || !expected[string(rejected)] || len(expected) != 2 {
-		t.Fatalf("oracle wrong: expected only %s and %s ready, got %v",
-			plain.WorkItem.ID, rejected, expected)
+	// Sanity: only the plain, rejected and interrupted items should be ready.
+	if !expected[string(plain.WorkItem.ID)] || !expected[string(rejected)] || !expected[string(running.WorkItem.ID)] || len(expected) != 3 {
+		t.Fatalf("oracle wrong: expected only %s, %s and %s ready, got %v",
+			plain.WorkItem.ID, rejected, running.WorkItem.ID, expected)
 	}
 
 	// --- Path A: dits_work_list MCP tool ---

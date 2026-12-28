@@ -290,6 +290,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "abandoned"
+			a.Summary = p.Reason
 		}
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 

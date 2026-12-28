@@ -13,7 +13,9 @@ package workops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"os"
@@ -687,6 +689,67 @@ func (w *WorkOps) Attach(ctx context.Context, id domain.WorkItemID, filePath str
 	return &AttachResult{WorkItem: wi, ArtifactID: artID, Filename: filename, SizeBytes: size, Hash: hash}, nil
 }
 
+// Download writes one of an item's artifacts to a local file. The artifact is
+// given by ID or file name, and may be left out if there is only one. dest is
+// a file, or a directory to use the artifact's own name in. An existing file is
+// not overwritten.
+func (w *WorkOps) Download(ctx context.Context, id domain.WorkItemID, ref, dest string) (string, error) {
+	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if wi == nil {
+		return "", fmt.Errorf("work item not found")
+	}
+	if len(wi.Artifacts) == 0 {
+		return "", fmt.Errorf("the item has no artifacts")
+	}
+	var found *domain.Artifact
+	names := make([]string, len(wi.Artifacts))
+	for i := range wi.Artifacts {
+		a := &wi.Artifacts[i]
+		names[i] = fmt.Sprintf("%s (%s)", a.Filename, a.ID)
+		if ref == string(a.ID) || ref == a.Filename || len(wi.Artifacts) == 1 && ref == "" {
+			found = a // the latest, if several have the same name
+		}
+	}
+	if found == nil && ref == "" {
+		return "", fmt.Errorf("say which artifact: %s", strings.Join(names, ", "))
+	}
+	if found == nil {
+		return "", fmt.Errorf("no artifact %q; there are: %s", ref, strings.Join(names, ", "))
+	}
+
+	if dest == "" {
+		dest = "."
+	}
+	if info, err := os.Stat(dest); err == nil && info.IsDir() {
+		// The name comes from whoever attached the file: never let it be a path.
+		name := filepath.Base(filepath.Clean("/" + strings.ReplaceAll(found.Filename, `\`, "/")))
+		if name == "/" || name == "." {
+			name = string(found.ID)
+		}
+		dest = filepath.Join(dest, name)
+	}
+	src, err := w.Proj.Blobs.Get(ctx, found.ContentHash)
+	if err != nil {
+		return "", fmt.Errorf("the content of %s is not here; get it with a sync: %w", found.Filename, err)
+	}
+	defer src.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("%s already exists; choose another destination", dest)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, src); err != nil {
+		out.Close()
+		return "", err
+	}
+	return dest, out.Close()
+}
+
 func (w *WorkOps) Detach(ctx context.Context, id domain.WorkItemID, artID domain.ArtifactID) (*domain.WorkItem, error) {
 	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
 	if err != nil {
@@ -725,7 +788,16 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 		return nil, fmt.Errorf("work item not found")
 	}
 	if wi.LeaseHolder != nil {
-		return nil, fmt.Errorf("work item is already leased by %s", *wi.LeaseHolder)
+		return nil, fmt.Errorf("work item is already leased by %s until %s", *wi.LeaseHolder, wi.LeaseExpiresAt.Format(time.RFC3339))
+	}
+	// Taking over from someone whose lease ran out ends their attempt; your own
+	// interrupted attempt stays, for you to carry on.
+	if a := wi.Interrupted(); a != nil && a.ActorID != w.ActorID() {
+		if _, err := w.simpleEvent(ctx, id, domain.EventWorkExecutionAbandoned, domain.ExecutionAbandonedPayload{
+			AttemptID: a.AttemptID, Reason: "Interrupted: the lease ended and " + string(w.ActorID()) + " took over",
+		}, false); err != nil {
+			return nil, err
+		}
 	}
 	durationSec := w.leasePolicy(ctx, wi.Kind).DefaultDurationSec
 	now := time.Now().UTC()

@@ -1,0 +1,17 @@
+package mcp
+
+// instructions are sent to the client when it connects, so that an agent knows
+// how the tools fit together before it calls any.
+const instructions = `DITS tracks work that people and agents share. IDs are short, such as ACME-1.
+
+To work on an item:
+1. dits_work_inbox: what is waiting on you. Answer that first.
+2. dits_work_list with ready=true: what can be picked up, most important first.
+3. dits_work_lease: claim an item of any kind, so nobody else works on it. The lease expires (see LeaseExpiresAt).
+4. dits_work_start: begin an attempt.
+5. dits_work_checkpoint: record progress; this also renews the lease.
+6. dits_work_complete with what you did, or dits_work_fail with why. Either stays visible to whoever comes next.
+7. dits_work_close once you have checked the result. It is refused if the project requires approval: then ask with dits_work_review.
+8. dits_sync: let others see it, if the project has a server.
+
+If you were interrupted, the item is in your inbox: lease it again and carry on with the same attempt.`

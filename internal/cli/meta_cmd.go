@@ -399,7 +399,7 @@ var metaReviewPolicySetCmd = &cobra.Command{
 			}
 			return err
 		}
-		fmt.Printf("Closing %q items requires %d approvals (version %d)\n", args[0], n, meta.Version)
+		fmt.Printf("Closing %q items now requires approvals: %d (version %d)\n", args[0], n, meta.Version)
 		return nil
 	},
 }
@@ -423,9 +423,10 @@ func init() {
 	metaWorkflowCmd.AddCommand(metaWorkflowListCmd)
 
 	metaLabelAddCmd.Flags().String("slug", "", "Label slug (required)")
-	metaLabelAddCmd.Flags().String("name", "", "Label display name")
+	metaLabelAddCmd.Flags().String("name", "", "Display name (default: the slug)")
 	metaLabelAddCmd.Flags().String("color", "", "Label color (hex)")
 	metaLabelAddCmd.MarkFlagRequired("slug")
+	textArg(metaLabelAddCmd, "slug", 0)
 
 	metaTypeAddCmd.Flags().String("slug", "", "Type slug (required)")
 	metaTypeAddCmd.Flags().String("name", "", "Type display name")

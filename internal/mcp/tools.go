@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -88,8 +89,64 @@ func openOps(cfg Config) (*workops.WorkOps, error) {
 }
 
 // jsonResult marshals v as an indented JSON string and wraps it as a tool result.
+// jsonResult encodes a result without whitespace and empty fields: agents pay
+// for every character. Direct entries of a map, such as an empty list, stay.
 func jsonResult(v any) (*mcp.CallToolResult, error) {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := workops.EncodeJSON(v)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("marshal: %v", err)), nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("marshal: %v", err)), nil
+	}
+	if _, isMap := v.(map[string]any); isMap {
+		for k, sub := range tree.(map[string]any) {
+			tree.(map[string]any)[k] = withoutEmpty(sub)
+		}
+	} else {
+		tree = withoutEmpty(tree)
+	}
+	if data, err = workops.EncodeJSON(tree); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("marshal: %v", err)), nil
+	}
+	return mcp.NewToolResultText(string(data)), nil
+}
+
+func withoutEmpty(v any) any {
+	switch v := v.(type) {
+	case []any:
+		for i := range v {
+			v[i] = withoutEmpty(v[i])
+		}
+	case map[string]any:
+		for k, sub := range v {
+			switch sub := withoutEmpty(sub).(type) {
+			case nil:
+				delete(v, k)
+			case string:
+				if sub == "" {
+					delete(v, k)
+				}
+			case []any:
+				if len(sub) == 0 {
+					delete(v, k)
+				}
+			case map[string]any:
+				if len(sub) == 0 {
+					delete(v, k)
+				}
+			}
+		}
+	}
+	return v
+}
+
+// rawResult encodes a result exactly, for data that is signed.
+func rawResult(v any) (*mcp.CallToolResult, error) {
+	data, err := workops.EncodeJSON(v)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("marshal: %v", err)), nil
 	}
@@ -199,7 +256,7 @@ func resolveID(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest)
 func registerTools(s *server.MCPServer, cfg Config) {
 	// ---------- Read-only tools ----------
 
-	s.AddTool(mcp.NewTool("dits_work_list",
+	s.AddTool(newTool("dits_work_list",
 		mcp.WithDescription("List work items with optional filters (status, kind, ready, include_closed)."),
 		mcp.WithString("status", mcp.Description("Filter by status")),
 		mcp.WithString("kind", mcp.Description("Filter by kind")),
@@ -225,11 +282,11 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			gotBlockedFlag = true
 		}
 
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return errResult(err)
+		}
 		if ready {
-			q, err := w.Queue(ctx)
-			if err != nil {
-				return errResult(err)
-			}
 			items = q.Ready(items)
 		}
 
@@ -246,14 +303,11 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			}
 			out = append(out, wi)
 		}
-		if out == nil {
-			out = []domain.WorkItem{}
-		}
-		return jsonResult(out)
+		return jsonResult(workops.ItemViews(q, out))
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_show",
-		mcp.WithDescription("Show reduced state for a single work item."),
+	s.AddTool(newTool("dits_work_show",
+		mcp.WithDescription("Show everything about a work item: what it is, its history of attempts, findings, comments and files, and whether it is ready."),
 		mcp.WithString("id", mcp.Description("Work item ID or shared ID"), mcp.Required()),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -261,10 +315,14 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(wi)
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(workops.ItemView{Item: *wi, Queue: q})
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_events",
+	s.AddTool(newTool("dits_work_events",
 		mcp.WithDescription("Return the full event log for a work item."),
 		mcp.WithString("id", mcp.Description("Work item ID or shared ID"), mcp.Required()),
 		mcp.WithString("type", mcp.Description("Filter by event type")),
@@ -288,10 +346,10 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			}
 			events = filtered
 		}
-		return jsonResult(events)
+		return rawResult(events)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_meta_show",
+	s.AddTool(newTool("dits_meta_show",
 		mcp.WithDescription("Show the current meta configuration (allowed kinds, labels, statuses)."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -302,7 +360,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(meta)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_identity_show",
+	s.AddTool(newTool("dits_identity_show",
 		mcp.WithDescription("Show the current actor identity for this project."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -314,8 +372,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 
 	// ---------- Mutating tools ----------
 
-	s.AddTool(mcp.NewTool("dits_work_inbox",
-		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, results of items you created or completed that are not closed yet, and unfinished items you have leased or are assigned."),
+	s.AddTool(newTool("dits_work_inbox",
+		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, results of items you created or completed that are not closed yet, your interrupted attempts, and unfinished items you have leased or are assigned."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := w.Queue(ctx)
@@ -331,7 +389,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(map[string]any{"inbox": out, "count": len(out)})
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_create",
+	s.AddTool(newTool("dits_work_create",
 		mcp.WithDescription("Create a new work item."),
 		mcp.WithString("title", mcp.Required()),
 		mcp.WithString("body"),
@@ -358,7 +416,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		})
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_priority",
+	s.AddTool(newTool("dits_work_priority",
 		mcp.WithDescription("Change a work item's priority."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("priority", mcp.Required(), mcp.Description("e.g. low, medium, high, critical")),
@@ -374,8 +432,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_lease",
-		mcp.WithDescription("Lease a work item for execution."),
+	s.AddTool(newTool("dits_work_lease",
+		mcp.WithDescription("Claim a work item of any kind, so nobody else works on it, until LeaseExpiresAt. Do this before working on it. If an attempt of yours was interrupted, it goes on: do not start again."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -389,7 +447,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_lease_renew",
+	s.AddTool(newTool("dits_work_lease_renew",
 		mcp.WithDescription("Extend your active lease. Call before it expires, and before any step that may outlast it. Never shortens a lease."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithNumber("duration_secs", mcp.Description("Seconds from now until expiry. Defaults to the kind's lease policy; capped by its maximum.")),
@@ -405,8 +463,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_lease_release",
-		mcp.WithDescription("Release the current lease on a work item."),
+	s.AddTool(newTool("dits_work_lease_release",
+		mcp.WithDescription("Give up your lease before it expires. Completing or closing an item does this by itself."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("reason"),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -421,8 +479,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_start",
-		mcp.WithDescription("Start a new execution attempt on a work item."),
+	s.AddTool(newTool("dits_work_start",
+		mcp.WithDescription("Begin an attempt at an item you have leased."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -436,7 +494,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_checkpoint",
+	s.AddTool(newTool("dits_work_checkpoint",
 		mcp.WithDescription("Record progress on the current attempt and renew your lease. Check LeaseExpiresAt in the result: the kind's policy may limit renewals."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary", mcp.Required()),
@@ -453,8 +511,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_complete",
-		mcp.WithDescription("Complete the current attempt. The item leaves the ready queue but is not closed; a fail/partial eval, discard or reopen returns it."),
+	s.AddTool(newTool("dits_work_complete",
+		mcp.WithDescription("Complete the current attempt with a summary of what you did, and release the lease. The item leaves the ready queue but is not closed: close it with dits_work_close once the result is checked. A fail/partial eval, discard or reopen returns it."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary"),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -469,8 +527,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_fail",
-		mcp.WithDescription("Fail the current attempt."),
+	s.AddTool(newTool("dits_work_fail",
+		mcp.WithDescription("Fail the current attempt, saying why, for whoever tries next. Without retryable, the item leaves the ready queue until it is reopened."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("error", mcp.Required()),
 		mcp.WithBoolean("retryable", mcp.Description("True if another attempt could succeed. If false (the default), the item leaves the ready queue until it is reopened.")),
@@ -486,7 +544,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_observe",
+	s.AddTool(newTool("dits_work_observe",
 		mcp.WithDescription("Record an investigation observation."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary", mcp.Required()),
@@ -502,7 +560,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_finding",
+	s.AddTool(newTool("dits_work_finding",
 		mcp.WithDescription("Record an investigation finding with a confidence score."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("statement", mcp.Required()),
@@ -519,7 +577,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_attach",
+	s.AddTool(newTool("dits_work_attach",
 		mcp.WithDescription("Attach a local file as an artifact to a work item."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("path", mcp.Description("Absolute or relative path to the file"), mcp.Required()),
@@ -535,7 +593,24 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_eval_request",
+	s.AddTool(newTool("dits_work_download",
+		mcp.WithDescription("Save a file attached to a work item. Existing files are not overwritten."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithString("artifact", mcp.Description("File name or artifact ID; can be left out if there is only one")),
+		mcp.WithString("path", mcp.Description("File or directory to save to"), mcp.Required()),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, errR, _ := resolveID(ctx, w, req)
+		if errR != nil {
+			return errR, nil
+		}
+		path, err := w.Download(ctx, id, req.GetString("artifact", ""), req.GetString("path", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"path": path})
+	}))
+
+	s.AddTool(newTool("dits_work_eval_request",
 		mcp.WithDescription("Request a machine evaluation on an attempt/artifact/work item."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("scope", mcp.Required()),
@@ -559,7 +634,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(res)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_eval_complete",
+	s.AddTool(newTool("dits_work_eval_complete",
 		mcp.WithDescription("Complete an eval with a verdict and optional metrics."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("eval_id", mcp.Required()),
@@ -596,7 +671,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_retain",
+	s.AddTool(newTool("dits_work_retain",
 		mcp.WithDescription("Mark an output (attempt/artifact) as the retained result."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("subject", mcp.Required()),
@@ -620,7 +695,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_discard",
+	s.AddTool(newTool("dits_work_discard",
 		mcp.WithDescription("Mark an output as discarded/superseded."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("subject", mcp.Required()),
@@ -642,8 +717,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_handoff",
-		mcp.WithDescription("Hand off a work item to another actor."),
+	s.AddTool(newTool("dits_work_handoff",
+		mcp.WithDescription("Offer a work item to another actor, who accepts or rejects it."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("to", mcp.Required()),
 		mcp.WithString("context", mcp.Required()),
@@ -664,7 +739,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 
 	registerDecisionTools(s, cfg)
 
-	s.AddTool(mcp.NewTool("dits_work_link",
+	s.AddTool(newTool("dits_work_link",
 		mcp.WithDescription("Add a relation (depends_on, relates_to, etc.) between work items."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("type", mcp.Required()),
@@ -685,8 +760,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_status",
-		mcp.WithDescription("Set the status of a work item."),
+	s.AddTool(newTool("dits_work_status",
+		mcp.WithDescription("Move a work item to another status of its workflow. To claim an item use dits_work_lease, and to finish it dits_work_complete and dits_work_close."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("status", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -701,8 +776,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(newWI)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_assign",
-		mcp.WithDescription("Assign a work item to an actor."),
+	s.AddTool(newTool("dits_work_assign",
+		mcp.WithDescription("Make an actor responsible for a work item. This does not claim it: use dits_work_lease for that."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("actor", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -717,7 +792,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_comment",
+	s.AddTool(newTool("dits_work_comment",
 		mcp.WithDescription("Add a comment to a work item."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("body", mcp.Required()),
@@ -733,7 +808,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_block",
+	s.AddTool(newTool("dits_work_block",
 		mcp.WithDescription("Mark a work item as blocked."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("reason", mcp.Required()),
@@ -749,7 +824,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_unblock",
+	s.AddTool(newTool("dits_work_unblock",
 		mcp.WithDescription("Unblock a work item."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("reason"),
@@ -765,7 +840,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_close",
+	s.AddTool(newTool("dits_work_close",
 		mcp.WithDescription("Close a work item. Fails if its kind requires approvals (see dits_meta_show) and it doesn't have enough: request one with dits_work_review."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -780,7 +855,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		return jsonResult(wi)
 	}))
 
-	s.AddTool(mcp.NewTool("dits_work_reopen",
+	s.AddTool(newTool("dits_work_reopen",
 		mcp.WithDescription("Reopen a closed work item, or return completed or permanently failed work to the ready queue."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -796,8 +871,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	// ---------- Sync tool ----------
-	s.AddTool(mcp.NewTool("dits_sync",
-		mcp.WithDescription("Push local events to and pull remote events from the configured DITS server. Optionally override the server URL."),
+	s.AddTool(newTool("dits_sync",
+		mcp.WithDescription("Send your changes to the server and get everyone else's. Until then, others do not see what you did. Optionally override the server URL."),
 		mcp.WithString("server", mcp.Description("Server URL override; defaults to the project's configured remote.")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		serverURL := req.GetString("server", "")

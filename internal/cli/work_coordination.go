@@ -32,8 +32,8 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\nNext: dits work start %s\n",
-			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), workItemDisplayID(wi))
+		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s",
+			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(wi, w.ActorID()))
 	},
 }
 
@@ -606,4 +606,21 @@ func init() {
 	takesText(workObserveCmd, "summary")
 	takesText(workFindingCmd, "statement")
 	takesText(workReviewCmd, "scope")
+}
+
+// afterLease says how to go on from here: before is the item before the lease.
+func afterLease(before *domain.WorkItem, me domain.ActorID) string {
+	id := workItemDisplayID(before)
+	a := before.Interrupted()
+	last := before.LastCheckpoint()
+	if last != "" {
+		last = "Last checkpoint: " + last + "\n"
+	}
+	switch {
+	case a == nil:
+		return fmt.Sprintf("Next: dits work start %s\n", id)
+	case a.ActorID == me:
+		return fmt.Sprintf("Your attempt was interrupted and goes on now; there is no need to start it again.\n%sNext: dits work checkpoint or complete %s\n", last, id)
+	}
+	return fmt.Sprintf("You take over from %s, who was interrupted.\n%sNext: dits work start %s\n", a.ActorID, last, id)
 }

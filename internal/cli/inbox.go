@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/spf13/cobra"
@@ -12,7 +13,7 @@ var workInboxCmd = &cobra.Command{
 	Use:   "inbox",
 	Short: "List what is waiting on you: handoffs, plans, reviews and your own items",
 	Long: "List what is waiting on you: handoffs to you, plans and reviews that others want answered, " +
-		"results of items you created or completed, and unfinished items you " +
+		"results of items you created or completed, work of yours that was interrupted, and unfinished items you " +
 		"have leased or are assigned. Run dits sync first to get what others sent.",
 	SuggestFor: []string{"mine", "pending", "waiting", "todo"},
 	Args:       cobra.NoArgs,
@@ -62,6 +63,13 @@ func printAsk(q *domain.Queue, a domain.Ask, me domain.ActorID) {
 	if a.Body != "" && a.Body != a.Text {
 		fmt.Println(indent(a.Body))
 	}
+	if n := len(a.Item.Artifacts); n > 0 && (a.Kind == "review" || a.Kind == "result" || a.Kind == "handoff") {
+		names := make([]string, n)
+		for i, art := range a.Item.Artifacts {
+			names[i] = art.Filename
+		}
+		fmt.Printf("  Files: %s (save one: dits work download %s %s)\n", strings.Join(names, ", "), id, names[0])
+	}
 	switch a.Kind {
 	case "handoff":
 		fmt.Printf("  Answer: dits work handoff-accept %s, or handoff-reject %s --reason \"...\"\n", id, id)
@@ -71,6 +79,12 @@ func printAsk(q *domain.Queue, a domain.Ask, me domain.ActorID) {
 		fmt.Printf("  Answer: dits work review-complete %s --verdict approve|request_changes|reject --comment \"...\"\n", id)
 	case "result":
 		fmt.Printf("  Answer: %s\n", closingAdvice(q, a.Item))
+	case "interrupted":
+		text := "You were interrupted while working on this"
+		if a.Text != "" {
+			text += ". Last checkpoint: " + a.Text
+		}
+		fmt.Printf("  %s\n  Carry on: dits work lease %s, then checkpoint or complete it\n", text, id)
 	case "lease":
 		fmt.Printf("  You hold the lease until %s\n", a.Item.LeaseExpiresAt.Format("2006-01-02 15:04:05"))
 	case "assignment":

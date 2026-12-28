@@ -163,7 +163,9 @@ func TestJSONOutput(t *testing.T) {
 	check("actor", "unassign", id, me)
 	check("target", "link", id, "blocks", "ACME-1")
 	check("target", "unlink", id, "blocks", "ACME-1")
-	check("artifact_id", "detach", id, check("artifact_id", "attach", id, "f.txt"))
+	artifact := check("artifact_id", "attach", id, "f.txt")
+	check("path", "download", id, "f.txt", "-o", "copy.txt")
+	check("artifact_id", "detach", id, artifact)
 	check("lease_id", "lease", id)
 	check("lease_expires_at", "lease-renew", id, "--duration", "10m")
 	check("attempt_id", "start", id)
@@ -425,4 +427,46 @@ func TestFractions(t *testing.T) {
 		}
 	}
 	p.ok("work", "finding", "ACME-1", "x", "-c", "1")
+}
+
+func TestInterruptedWorkIsFoundAgain(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	p.ok("work", "lease", "ACME-1")
+	p.ok("work", "start", "ACME-1")
+	p.ok("work", "checkpoint", "ACME-1", "Found the cause")
+	p.ok("work", "lease-release", "ACME-1") // as when the lease runs out
+	for _, args := range [][]string{{"inbox"}, {"list"}, {"ready"}, {"show", "ACME-1"}} {
+		if out := p.ok(append([]string{"work"}, args...)...); !strings.Contains(strings.ToLower(out), "interrupted") {
+			t.Errorf("%v does not say it was interrupted:\n%s", args, out)
+		}
+	}
+	if out := p.ok("work", "lease", "ACME-1"); !strings.Contains(out, "Found the cause") || strings.Contains(out, "work start") {
+		t.Errorf("lease: %s", out)
+	}
+	p.ok("work", "complete", "ACME-1", "Fixed")
+	if out := p.ok("work", "ready"); !strings.Contains(out, "Nothing is ready") {
+		t.Errorf("ready: %s", out)
+	}
+}
+
+func TestDownload(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	if err := os.WriteFile(filepath.Join(p.dir, "a.txt"), []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.fails("work", "download", "ACME-1")
+	p.ok("work", "attach", "ACME-1", "a.txt")
+	if out := p.fails("work", "download", "ACME-1"); !strings.Contains(out, "already exists") {
+		t.Errorf("overwrote a file: %s", out)
+	}
+	p.ok("work", "download", "ACME-1", "-o", "b.txt")
+	if data, _ := os.ReadFile(filepath.Join(p.dir, "b.txt")); string(data) != "one" {
+		t.Errorf("b.txt = %q", data)
+	}
+	p.ok("work", "attach", "ACME-1", "b.txt")
+	if out := p.fails("work", "download", "ACME-1"); !strings.Contains(out, "a.txt") || !strings.Contains(out, "b.txt") {
+		t.Errorf("no choice offered: %s", out)
+	}
 }

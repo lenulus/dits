@@ -748,9 +748,9 @@ All v2 endpoints under `/api/v2/`.
 
 Returns work items where:
 - Status is in an `open` category
-- No active lease (unclaimed or lease expired)
+- No active lease (unclaimed or lease expired). An attempt still running then was interrupted, and someone can carry on
 - Not blocked (no unresolved `work.blocked` event)
-- No running attempt, and no completed attempt whose result still stands (a `fail`/`partial` eval, a discard, a reopen, or an explicit status change sends the item back)
+- No completed attempt whose result still stands (a `fail`/`partial` eval, a discard, a reopen, or an explicit status change sends the item back)
 
 - Every item it depends on, or is blocked by, is done; a parent also waits for its children
 
