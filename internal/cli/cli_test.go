@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -503,5 +504,48 @@ func TestNames(t *testing.T) {
 	}
 	if out := q.ok("init", "-p", "ACME", "--name", "bob"); !strings.Contains(out, "You are bob") {
 		t.Errorf("init: %s", out)
+	}
+}
+
+// Agents working in one folder run commands at the same time.
+func TestParallelUse(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "First")
+	const agents = 12
+	atOnce := func(args func(i int) []string) (succeeded int) {
+		results := make(chan error, agents)
+		for i := range agents {
+			go func() {
+				_, errOut, err := p.run(args(i)...)
+				if err != nil {
+					err = errors.New(errOut)
+				}
+				results <- err
+			}()
+		}
+		for range agents {
+			if err := <-results; err == nil {
+				succeeded++
+			} else if strings.Contains(err.Error(), "locked") {
+				t.Error(err)
+			}
+		}
+		return succeeded
+	}
+
+	if n := atOnce(func(i int) []string { return []string{"work", "comment", "ACME-1", "c"} }); n != agents {
+		t.Errorf("%d of %d comments succeeded", n, agents)
+	}
+	if got := strings.Count(p.ok("work", "show", "ACME-1", "--json"), `"Body": "c"`); got != agents {
+		t.Errorf("%d of %d comments are shown", got, agents)
+	}
+	if n := atOnce(func(i int) []string { return []string{"work", "create", "More"} }); n != agents {
+		t.Errorf("%d of %d items were created", n, agents)
+	}
+	if out := p.ok("work", "list"); !strings.Contains(out, "ACME-13 ") {
+		t.Errorf("items share or skip IDs:\n%s", out)
+	}
+	if n := atOnce(func(i int) []string { return []string{"work", "lease", "ACME-1"} }); n != 1 {
+		t.Errorf("%d agents got the same lease", n)
 	}
 }

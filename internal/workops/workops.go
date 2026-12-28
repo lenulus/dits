@@ -133,96 +133,98 @@ func (w *WorkOps) ResolveWorkItem(ctx context.Context, ref string) (*domain.Work
 // failure logs ERROR with err. The middleware-injected request_id flows
 // through ctx so the line stitches into the per-tool-call request stream.
 func (w *WorkOps) AppendAndMaterialize(ctx context.Context, workItemID domain.WorkItemID, event domain.Event) (*domain.WorkItem, error) {
-	existing, _ := w.Proj.DB.GetWorkItem(ctx, workItemID)
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		existing, _ := w.Proj.DB.GetWorkItem(ctx, workItemID)
 
-	hasEvent := func(key string) bool {
-		allEvents, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
-		if err != nil {
+		hasEvent := func(key string) bool {
+			allEvents, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
+			if err != nil {
+				return false
+			}
+			for _, e := range allEvents {
+				evtKey := domain.EventLookupKey(e.Type, string(e.ID))
+				if evtKey == key {
+					return true
+				}
+				if payloadKey := extractPayloadRefKey(e); payloadKey == key {
+					return true
+				}
+			}
 			return false
 		}
-		for _, e := range allEvents {
-			evtKey := domain.EventLookupKey(e.Type, string(e.ID))
-			if evtKey == key {
-				return true
-			}
-			if payloadKey := extractPayloadRefKey(e); payloadKey == key {
-				return true
-			}
-		}
-		return false
-	}
 
-	log := w.Logger()
-	if err := domain.ValidateProtocolFull(event, existing, hasEvent); err != nil {
-		log.ErrorContext(ctx, "event rejected",
+		log := w.Logger()
+		if err := domain.ValidateProtocolFull(event, existing, hasEvent); err != nil {
+			log.ErrorContext(ctx, "event rejected",
+				slog.String("type", string(event.Type)),
+				slog.String("work_item", string(workItemID)),
+				slog.String("event_id", string(event.ID)),
+				slog.String("actor_id", string(event.ActorID)),
+				slog.Any("err", err),
+			)
+			return nil, err
+		}
+		if err := w.SignEvent(&event); err != nil {
+			log.ErrorContext(ctx, "event sign failed",
+				slog.String("type", string(event.Type)),
+				slog.String("work_item", string(workItemID)),
+				slog.String("event_id", string(event.ID)),
+				slog.Any("err", err),
+			)
+			return nil, fmt.Errorf("signing event: %w", err)
+		}
+		if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{event}); err != nil {
+			log.ErrorContext(ctx, "event append failed",
+				slog.String("type", string(event.Type)),
+				slog.String("work_item", string(workItemID)),
+				slog.String("event_id", string(event.ID)),
+				slog.Any("err", err),
+			)
+			return nil, fmt.Errorf("appending event: %w", err)
+		}
+
+		events, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
+		if err != nil {
+			log.ErrorContext(ctx, "event reload failed",
+				slog.String("work_item", string(workItemID)),
+				slog.Any("err", err),
+			)
+			return nil, err
+		}
+		ordered := domain.CausalOrder(events)
+		wi, err := domain.Reduce(ordered)
+		if err != nil {
+			log.ErrorContext(ctx, "reduce failed",
+				slog.String("work_item", string(workItemID)),
+				slog.Any("err", err),
+			)
+			return nil, err
+		}
+
+		existing2, _ := w.Proj.DB.GetWorkItem(ctx, workItemID)
+		if existing2 != nil && existing2.SharedID != "" {
+			wi.SharedID = existing2.SharedID
+		}
+		if err := w.Proj.DB.UpsertWorkItem(ctx, wi); err != nil {
+			log.ErrorContext(ctx, "upsert failed",
+				slog.String("work_item", string(workItemID)),
+				slog.Any("err", err),
+			)
+			return nil, err
+		}
+
+		attrs := []any{
 			slog.String("type", string(event.Type)),
 			slog.String("work_item", string(workItemID)),
 			slog.String("event_id", string(event.ID)),
 			slog.String("actor_id", string(event.ActorID)),
-			slog.Any("err", err),
-		)
-		return nil, err
-	}
-	if err := w.SignEvent(&event); err != nil {
-		log.ErrorContext(ctx, "event sign failed",
-			slog.String("type", string(event.Type)),
-			slog.String("work_item", string(workItemID)),
-			slog.String("event_id", string(event.ID)),
-			slog.Any("err", err),
-		)
-		return nil, fmt.Errorf("signing event: %w", err)
-	}
-	if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{event}); err != nil {
-		log.ErrorContext(ctx, "event append failed",
-			slog.String("type", string(event.Type)),
-			slog.String("work_item", string(workItemID)),
-			slog.String("event_id", string(event.ID)),
-			slog.Any("err", err),
-		)
-		return nil, fmt.Errorf("appending event: %w", err)
-	}
-
-	events, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
-	if err != nil {
-		log.ErrorContext(ctx, "event reload failed",
-			slog.String("work_item", string(workItemID)),
-			slog.Any("err", err),
-		)
-		return nil, err
-	}
-	ordered := domain.CausalOrder(events)
-	wi, err := domain.Reduce(ordered)
-	if err != nil {
-		log.ErrorContext(ctx, "reduce failed",
-			slog.String("work_item", string(workItemID)),
-			slog.Any("err", err),
-		)
-		return nil, err
-	}
-
-	existing2, _ := w.Proj.DB.GetWorkItem(ctx, workItemID)
-	if existing2 != nil && existing2.SharedID != "" {
-		wi.SharedID = existing2.SharedID
-	}
-	if err := w.Proj.DB.UpsertWorkItem(ctx, wi); err != nil {
-		log.ErrorContext(ctx, "upsert failed",
-			slog.String("work_item", string(workItemID)),
-			slog.Any("err", err),
-		)
-		return nil, err
-	}
-
-	attrs := []any{
-		slog.String("type", string(event.Type)),
-		slog.String("work_item", string(workItemID)),
-		slog.String("event_id", string(event.ID)),
-		slog.String("actor_id", string(event.ActorID)),
-	}
-	for _, a := range eventPayloadAttrs(event) {
-		attrs = append(attrs, a)
-	}
-	log.InfoContext(ctx, "event appended", attrs...)
-	return wi, nil
+		}
+		for _, a := range eventPayloadAttrs(event) {
+			attrs = append(attrs, a)
+		}
+		log.InfoContext(ctx, "event appended", attrs...)
+		return wi, nil
+	})
 }
 
 // eventPayloadAttrs extracts the kind-specific allocated IDs from an event
@@ -424,118 +426,122 @@ func (w *WorkOps) SetPriority(ctx context.Context, id domain.WorkItemID, priorit
 
 // CreateWorkItem creates a new work item with optional labels.
 func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, labels []string) (*CreateResult, error) {
-	if title == "" {
-		return nil, fmt.Errorf("title is required")
-	}
-	if kind == "" {
-		kind = "task"
-	}
-	meta, err := w.LoadMeta(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, l := range labels {
-		e := domain.Event{Type: domain.EventWorkLabelAdded, Payload: domain.MustMarshalPayload(domain.LabelPayload{LabelSlug: l})}
-		if err := domain.ValidateEvent(e, meta); err != nil {
-			return nil, fmt.Errorf("validation: %w", err)
+	return locked(w, ctx, func(ctx context.Context) (*CreateResult, error) {
+		if title == "" {
+			return nil, fmt.Errorf("title is required")
 		}
-	}
-
-	payload := domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}
-	if s := meta.InitialStatus(kind); s != "open" {
-		payload.Status = s
-	}
-	workItemID := domain.NewWorkItemID()
-	now := time.Now().UTC()
-	event := domain.Event{
-		ID:          domain.NewEventID(),
-		WorkItemID:  workItemID,
-		Type:        domain.EventWorkCreated,
-		MetaVersion: meta.Version,
-		ActorID:     w.Proj.Config.ActorID,
-		Timestamp:   now,
-		Payload:     domain.MustMarshalPayload(payload),
-	}
-	if err := domain.ValidateEvent(event, meta); err != nil {
-		return nil, fmt.Errorf("validation: %w", err)
-	}
-	if err := w.SignEvent(&event); err != nil {
-		return nil, fmt.Errorf("signing: %w", err)
-	}
-	if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{event}); err != nil {
-		return nil, fmt.Errorf("appending event: %w", err)
-	}
-
-	for _, l := range labels {
-		heads, _ := w.Proj.DB.GetHeads(ctx, workItemID)
-		labelEvt := domain.Event{
-			ID:             domain.NewEventID(),
-			WorkItemID:     workItemID,
-			Type:           domain.EventWorkLabelAdded,
-			ParentEventIDs: heads,
-			MetaVersion:    meta.Version,
-			ActorID:        w.Proj.Config.ActorID,
-			Timestamp:      time.Now().UTC(),
-			Payload:        domain.MustMarshalPayload(domain.LabelPayload{LabelSlug: l}),
+		if kind == "" {
+			kind = "task"
 		}
-		if err := domain.ValidateEvent(labelEvt, meta); err != nil {
-			return nil, fmt.Errorf("validation: %w", err)
-		}
-		if err := w.SignEvent(&labelEvt); err != nil {
-			return nil, fmt.Errorf("signing: %w", err)
-		}
-		if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{labelEvt}); err != nil {
-			return nil, err
-		}
-	}
-
-	events, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
-	if err != nil {
-		return nil, err
-	}
-	ordered := domain.CausalOrder(events)
-	wi, err := domain.Reduce(ordered)
-	if err != nil {
-		return nil, err
-	}
-	if err := w.Proj.DB.UpsertWorkItem(ctx, wi); err != nil {
-		return nil, err
-	}
-	sharedID, err := w.Proj.DB.AllocateSharedID(ctx, workItemID, w.Proj.Config.ProjectKey)
-	if err != nil {
-		return nil, fmt.Errorf("allocating shared ID: %w", err)
-	}
-	wi.SharedID = sharedID
-	w.Logger().InfoContext(ctx, "event appended",
-		slog.String("type", string(domain.EventWorkCreated)),
-		slog.String("work_item", string(workItemID)),
-		slog.String("event_id", string(event.ID)),
-		slog.String("actor_id", string(event.ActorID)),
-		slog.String("shared_id", string(sharedID)),
-	)
-	return &CreateResult{WorkItem: wi, SharedID: sharedID}, nil
-}
-
-// simpleEvent is a helper that builds a basic event with heads-as-parents and appends.
-func (w *WorkOps) simpleEvent(ctx context.Context, id domain.WorkItemID, etype domain.EventType, payload any, withMeta bool) (*domain.WorkItem, error) {
-	heads, _ := w.Proj.DB.GetHeads(ctx, id)
-	evt := domain.Event{
-		ID: domain.NewEventID(), WorkItemID: id, Type: etype,
-		ParentEventIDs: heads, ActorID: w.Proj.Config.ActorID, Timestamp: time.Now().UTC(),
-		Payload: domain.MustMarshalPayload(payload),
-	}
-	if withMeta {
 		meta, err := w.LoadMeta(ctx)
 		if err != nil {
 			return nil, err
 		}
-		evt.MetaVersion = meta.Version
-		if err := domain.ValidateEvent(evt, meta); err != nil {
+
+		for _, l := range labels {
+			e := domain.Event{Type: domain.EventWorkLabelAdded, Payload: domain.MustMarshalPayload(domain.LabelPayload{LabelSlug: l})}
+			if err := domain.ValidateEvent(e, meta); err != nil {
+				return nil, fmt.Errorf("validation: %w", err)
+			}
+		}
+
+		payload := domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}
+		if s := meta.InitialStatus(kind); s != "open" {
+			payload.Status = s
+		}
+		workItemID := domain.NewWorkItemID()
+		now := time.Now().UTC()
+		event := domain.Event{
+			ID:          domain.NewEventID(),
+			WorkItemID:  workItemID,
+			Type:        domain.EventWorkCreated,
+			MetaVersion: meta.Version,
+			ActorID:     w.Proj.Config.ActorID,
+			Timestamp:   now,
+			Payload:     domain.MustMarshalPayload(payload),
+		}
+		if err := domain.ValidateEvent(event, meta); err != nil {
 			return nil, fmt.Errorf("validation: %w", err)
 		}
-	}
-	return w.AppendAndMaterialize(ctx, id, evt)
+		if err := w.SignEvent(&event); err != nil {
+			return nil, fmt.Errorf("signing: %w", err)
+		}
+		if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{event}); err != nil {
+			return nil, fmt.Errorf("appending event: %w", err)
+		}
+
+		for _, l := range labels {
+			heads, _ := w.Proj.DB.GetHeads(ctx, workItemID)
+			labelEvt := domain.Event{
+				ID:             domain.NewEventID(),
+				WorkItemID:     workItemID,
+				Type:           domain.EventWorkLabelAdded,
+				ParentEventIDs: heads,
+				MetaVersion:    meta.Version,
+				ActorID:        w.Proj.Config.ActorID,
+				Timestamp:      time.Now().UTC(),
+				Payload:        domain.MustMarshalPayload(domain.LabelPayload{LabelSlug: l}),
+			}
+			if err := domain.ValidateEvent(labelEvt, meta); err != nil {
+				return nil, fmt.Errorf("validation: %w", err)
+			}
+			if err := w.SignEvent(&labelEvt); err != nil {
+				return nil, fmt.Errorf("signing: %w", err)
+			}
+			if err := w.Proj.DB.AppendEvents(ctx, []domain.Event{labelEvt}); err != nil {
+				return nil, err
+			}
+		}
+
+		events, err := w.Proj.DB.GetEventsForWorkItem(ctx, workItemID)
+		if err != nil {
+			return nil, err
+		}
+		ordered := domain.CausalOrder(events)
+		wi, err := domain.Reduce(ordered)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.Proj.DB.UpsertWorkItem(ctx, wi); err != nil {
+			return nil, err
+		}
+		sharedID, err := w.Proj.DB.AllocateSharedID(ctx, workItemID, w.Proj.Config.ProjectKey)
+		if err != nil {
+			return nil, fmt.Errorf("allocating shared ID: %w", err)
+		}
+		wi.SharedID = sharedID
+		w.Logger().InfoContext(ctx, "event appended",
+			slog.String("type", string(domain.EventWorkCreated)),
+			slog.String("work_item", string(workItemID)),
+			slog.String("event_id", string(event.ID)),
+			slog.String("actor_id", string(event.ActorID)),
+			slog.String("shared_id", string(sharedID)),
+		)
+		return &CreateResult{WorkItem: wi, SharedID: sharedID}, nil
+	})
+}
+
+// simpleEvent is a helper that builds a basic event with heads-as-parents and appends.
+func (w *WorkOps) simpleEvent(ctx context.Context, id domain.WorkItemID, etype domain.EventType, payload any, withMeta bool) (*domain.WorkItem, error) {
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		heads, _ := w.Proj.DB.GetHeads(ctx, id)
+		evt := domain.Event{
+			ID: domain.NewEventID(), WorkItemID: id, Type: etype,
+			ParentEventIDs: heads, ActorID: w.Proj.Config.ActorID, Timestamp: time.Now().UTC(),
+			Payload: domain.MustMarshalPayload(payload),
+		}
+		if withMeta {
+			meta, err := w.LoadMeta(ctx)
+			if err != nil {
+				return nil, err
+			}
+			evt.MetaVersion = meta.Version
+			if err := domain.ValidateEvent(evt, meta); err != nil {
+				return nil, fmt.Errorf("validation: %w", err)
+			}
+		}
+		return w.AppendAndMaterialize(ctx, id, evt)
+	})
 }
 
 func (w *WorkOps) Comment(ctx context.Context, id domain.WorkItemID, body string) (*domain.WorkItem, error) {
@@ -548,23 +554,25 @@ func (w *WorkOps) Comment(ctx context.Context, id domain.WorkItemID, body string
 // Close ends an item's lifecycle. Any kind can be closed, but if the kind's
 // workflow has a closed status, its transitions apply.
 func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
-	wi, meta, err := w.itemAndMeta(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkApprovals(wi, meta); err != nil {
-		return nil, err
-	}
-	if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
-		if err := meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus); err != nil {
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		wi, meta, err := w.itemAndMeta(ctx, id)
+		if err != nil {
 			return nil, err
 		}
-	}
-	wi, err = w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
-	if err != nil {
-		return nil, err
-	}
-	return w.releaseOwn(ctx, wi, "item closed")
+		if err := checkApprovals(wi, meta); err != nil {
+			return nil, err
+		}
+		if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
+			if err := meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus); err != nil {
+				return nil, err
+			}
+		}
+		wi, err = w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
+		if err != nil {
+			return nil, err
+		}
+		return w.releaseOwn(ctx, wi, "item closed")
+	})
 }
 
 // releaseOwn gives up this actor's lease once there is nothing left to hold it
@@ -597,19 +605,21 @@ func (w *WorkOps) Reopen(ctx context.Context, id domain.WorkItemID) (*domain.Wor
 }
 
 func (w *WorkOps) SetStatus(ctx context.Context, id domain.WorkItemID, from, to string) (*domain.WorkItem, error) {
-	wi, meta, err := w.itemAndMeta(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := meta.ValidateStatusChange(wi.Kind, wi.Status, to); err != nil {
-		return nil, err
-	}
-	if to == domain.ClosedStatus {
-		if err := checkApprovals(wi, meta); err != nil {
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		wi, meta, err := w.itemAndMeta(ctx, id)
+		if err != nil {
 			return nil, err
 		}
-	}
-	return w.simpleEvent(ctx, id, domain.EventWorkStatusSet, domain.StatusSetPayload{From: from, To: to}, true)
+		if err := meta.ValidateStatusChange(wi.Kind, wi.Status, to); err != nil {
+			return nil, err
+		}
+		if to == domain.ClosedStatus {
+			if err := checkApprovals(wi, meta); err != nil {
+				return nil, err
+			}
+		}
+		return w.simpleEvent(ctx, id, domain.EventWorkStatusSet, domain.StatusSetPayload{From: from, To: to}, true)
+	})
 }
 
 func (w *WorkOps) itemAndMeta(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, *domain.MetaConfig, error) {
@@ -780,43 +790,45 @@ type LeaseResult struct {
 }
 
 func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult, error) {
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil {
-		return nil, fmt.Errorf("work item not found")
-	}
-	if wi.LeaseHolder != nil {
-		return nil, fmt.Errorf("work item is already leased by %s until %s", *wi.LeaseHolder, wi.LeaseExpiresAt.Format(time.RFC3339))
-	}
-	// Taking over from someone whose lease ran out ends their attempt; your own
-	// interrupted attempt stays, for you to carry on.
-	if a := wi.Interrupted(); a != nil && a.ActorID != w.ActorID() {
-		if _, err := w.simpleEvent(ctx, id, domain.EventWorkExecutionAbandoned, domain.ExecutionAbandonedPayload{
-			AttemptID: a.AttemptID, Reason: "Interrupted: the lease ended and " + string(w.ActorID()) + " took over",
-		}, false); err != nil {
+	return locked(w, ctx, func(ctx context.Context) (*LeaseResult, error) {
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
 			return nil, err
 		}
-	}
-	durationSec := w.leasePolicy(ctx, wi.Kind).DefaultDurationSec
-	now := time.Now().UTC()
-	expiresAt := now.Add(time.Duration(durationSec) * time.Second)
-	leaseID := domain.NewLeaseID()
-	heads, _ := w.Proj.DB.GetHeads(ctx, id)
-	evt := domain.Event{
-		ID: domain.NewEventID(), WorkItemID: id, Type: domain.EventWorkLeased,
-		ParentEventIDs: heads, ActorID: w.Proj.Config.ActorID, Timestamp: now,
-		Payload: domain.MustMarshalPayload(domain.LeasedPayload{
-			LeaseID: leaseID, LeaseDurationSec: durationSec,
-			LeaseExpiresAt: expiresAt, Generation: 1,
-		}),
-	}
-	newWI, err := w.AppendAndMaterialize(ctx, id, evt)
-	if err != nil {
-		return nil, err
-	}
-	return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+		if wi == nil {
+			return nil, fmt.Errorf("work item not found")
+		}
+		if wi.LeaseHolder != nil {
+			return nil, fmt.Errorf("work item is already leased by %s until %s", *wi.LeaseHolder, wi.LeaseExpiresAt.Format(time.RFC3339))
+		}
+		// Taking over from someone whose lease ran out ends their attempt; your own
+		// interrupted attempt stays, for you to carry on.
+		if a := wi.Interrupted(); a != nil && a.ActorID != w.ActorID() {
+			if _, err := w.simpleEvent(ctx, id, domain.EventWorkExecutionAbandoned, domain.ExecutionAbandonedPayload{
+				AttemptID: a.AttemptID, Reason: "Interrupted: the lease ended and " + string(w.ActorID()) + " took over",
+			}, false); err != nil {
+				return nil, err
+			}
+		}
+		durationSec := w.leasePolicy(ctx, wi.Kind).DefaultDurationSec
+		now := time.Now().UTC()
+		expiresAt := now.Add(time.Duration(durationSec) * time.Second)
+		leaseID := domain.NewLeaseID()
+		heads, _ := w.Proj.DB.GetHeads(ctx, id)
+		evt := domain.Event{
+			ID: domain.NewEventID(), WorkItemID: id, Type: domain.EventWorkLeased,
+			ParentEventIDs: heads, ActorID: w.Proj.Config.ActorID, Timestamp: now,
+			Payload: domain.MustMarshalPayload(domain.LeasedPayload{
+				LeaseID: leaseID, LeaseDurationSec: durationSec,
+				LeaseExpiresAt: expiresAt, Generation: 1,
+			}),
+		}
+		newWI, err := w.AppendAndMaterialize(ctx, id, evt)
+		if err != nil {
+			return nil, err
+		}
+		return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+	})
 }
 
 // leasePolicy returns the policy for a work kind, or the fallback for kinds
@@ -834,53 +846,55 @@ func (w *WorkOps) leasePolicy(ctx context.Context, kind string) domain.LeasePoli
 // the kind's default duration if durationSec is 0. It never shortens a lease:
 // if the current one already lasts longer, it is returned unchanged.
 func (w *WorkOps) LeaseRenew(ctx context.Context, id domain.WorkItemID, durationSec int) (*LeaseResult, error) {
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil {
-		return nil, fmt.Errorf("work item not found")
-	}
-	if wi.LeaseHolder == nil || wi.LeaseID == nil || wi.LeaseExpiresAt == nil {
-		return nil, fmt.Errorf("no active lease to renew (never leased, released, or expired); lease the item again")
-	}
-	if *wi.LeaseHolder != w.ActorID() {
-		return nil, fmt.Errorf("cannot renew lease: held by %s", *wi.LeaseHolder)
-	}
+	return locked(w, ctx, func(ctx context.Context) (*LeaseResult, error) {
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi == nil {
+			return nil, fmt.Errorf("work item not found")
+		}
+		if wi.LeaseHolder == nil || wi.LeaseID == nil || wi.LeaseExpiresAt == nil {
+			return nil, fmt.Errorf("no active lease to renew (never leased, released, or expired); lease the item again")
+		}
+		if *wi.LeaseHolder != w.ActorID() {
+			return nil, fmt.Errorf("cannot renew lease: held by %s", *wi.LeaseHolder)
+		}
 
-	policy := w.leasePolicy(ctx, wi.Kind)
-	if durationSec == 0 {
-		durationSec = policy.DefaultDurationSec
-	}
-	if durationSec < 0 {
-		return nil, fmt.Errorf("lease duration must be positive")
-	}
-	if policy.MaxDurationSec > 0 && durationSec > policy.MaxDurationSec {
-		return nil, fmt.Errorf("lease duration %ds exceeds the %ds maximum for kind %q", durationSec, policy.MaxDurationSec, wi.Kind)
-	}
+		policy := w.leasePolicy(ctx, wi.Kind)
+		if durationSec == 0 {
+			durationSec = policy.DefaultDurationSec
+		}
+		if durationSec < 0 {
+			return nil, fmt.Errorf("lease duration must be positive")
+		}
+		if policy.MaxDurationSec > 0 && durationSec > policy.MaxDurationSec {
+			return nil, fmt.Errorf("lease duration %ds exceeds the %ds maximum for kind %q", durationSec, policy.MaxDurationSec, wi.Kind)
+		}
 
-	expiresAt := time.Now().UTC().Add(time.Duration(durationSec) * time.Second)
-	if !expiresAt.After(*wi.LeaseExpiresAt) {
-		return &LeaseResult{
-			WorkItem: wi, LeaseID: *wi.LeaseID, LeaseExpiresAt: *wi.LeaseExpiresAt,
-			DurationSec: int(time.Until(*wi.LeaseExpiresAt).Seconds()),
-		}, nil
-	}
+		expiresAt := time.Now().UTC().Add(time.Duration(durationSec) * time.Second)
+		if !expiresAt.After(*wi.LeaseExpiresAt) {
+			return &LeaseResult{
+				WorkItem: wi, LeaseID: *wi.LeaseID, LeaseExpiresAt: *wi.LeaseExpiresAt,
+				DurationSec: int(time.Until(*wi.LeaseExpiresAt).Seconds()),
+			}, nil
+		}
 
-	// Acquiring a lease is generation 1 and each renewal adds one.
-	if policy.MaxRenewals > 0 && wi.LeaseGeneration > uint64(policy.MaxRenewals) {
-		return nil, fmt.Errorf("lease already renewed %d times, the maximum for kind %q; it expires at %s",
-			policy.MaxRenewals, wi.Kind, wi.LeaseExpiresAt.Format(time.RFC3339))
-	}
+		// Acquiring a lease is generation 1 and each renewal adds one.
+		if policy.MaxRenewals > 0 && wi.LeaseGeneration > uint64(policy.MaxRenewals) {
+			return nil, fmt.Errorf("lease already renewed %d times, the maximum for kind %q; it expires at %s",
+				policy.MaxRenewals, wi.Kind, wi.LeaseExpiresAt.Format(time.RFC3339))
+		}
 
-	leaseID := *wi.LeaseID
-	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseRenewed, domain.LeaseRenewedPayload{
-		LeaseID: leaseID, LeaseExpiresAt: expiresAt, Generation: wi.LeaseGeneration + 1,
-	}, false)
-	if err != nil {
-		return nil, err
-	}
-	return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+		leaseID := *wi.LeaseID
+		newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseRenewed, domain.LeaseRenewedPayload{
+			LeaseID: leaseID, LeaseExpiresAt: expiresAt, Generation: wi.LeaseGeneration + 1,
+		}, false)
+		if err != nil {
+			return nil, err
+		}
+		return &LeaseResult{WorkItem: newWI, LeaseID: leaseID, LeaseExpiresAt: expiresAt, DurationSec: durationSec}, nil
+	})
 }
 
 // LeaseReleaseResult carries lease-hold metrics so callers can log how long
@@ -902,47 +916,49 @@ func (w *WorkOps) LeaseRelease(ctx context.Context, id domain.WorkItemID, reason
 // duration in ms. Logs an INFO line so the metric shows up in mcp.log
 // alongside the corresponding event-appended record.
 func (w *WorkOps) LeaseReleaseDetailed(ctx context.Context, id domain.WorkItemID, reason string) (*LeaseReleaseResult, error) {
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil {
-		return nil, fmt.Errorf("work item not found")
-	}
-	if wi.LeaseHolder == nil {
-		return &LeaseReleaseResult{WorkItem: wi}, nil
-	}
+	return locked(w, ctx, func(ctx context.Context) (*LeaseReleaseResult, error) {
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi == nil {
+			return nil, fmt.Errorf("work item not found")
+		}
+		if wi.LeaseHolder == nil {
+			return &LeaseReleaseResult{WorkItem: wi}, nil
+		}
 
-	// Recover the original acquisition timestamp by walking the event log
-	// for the most recent lease event. This is the only place we time
-	// individual lease holds; if it ever shows up on hot paths it's worth
-	// caching the value on WorkItem during reduction.
-	var heldMs int64
-	if events, evErr := w.Proj.DB.GetEventsForWorkItem(ctx, id); evErr == nil {
-		var latest time.Time
-		for _, e := range events {
-			if e.Type == domain.EventWorkLeased && e.Timestamp.After(latest) {
-				latest = e.Timestamp
+		// Recover the original acquisition timestamp by walking the event log
+		// for the most recent lease event. This is the only place we time
+		// individual lease holds; if it ever shows up on hot paths it's worth
+		// caching the value on WorkItem during reduction.
+		var heldMs int64
+		if events, evErr := w.Proj.DB.GetEventsForWorkItem(ctx, id); evErr == nil {
+			var latest time.Time
+			for _, e := range events {
+				if e.Type == domain.EventWorkLeased && e.Timestamp.After(latest) {
+					latest = e.Timestamp
+				}
+			}
+			if !latest.IsZero() {
+				heldMs = time.Since(latest).Milliseconds()
 			}
 		}
-		if !latest.IsZero() {
-			heldMs = time.Since(latest).Milliseconds()
-		}
-	}
 
-	payload := domain.LeaseReleasedPayload{Reason: reason}
-	if wi.LeaseID != nil {
-		payload.LeaseID = *wi.LeaseID
-	}
-	newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, payload, false)
-	if err != nil {
-		return nil, err
-	}
-	w.Logger().InfoContext(ctx, "lease released",
-		slog.String("work_item", string(id)),
-		slog.Int64("lease_dur_held_ms", heldMs),
-	)
-	return &LeaseReleaseResult{WorkItem: newWI, LeaseDurHeldMs: heldMs}, nil
+		payload := domain.LeaseReleasedPayload{Reason: reason}
+		if wi.LeaseID != nil {
+			payload.LeaseID = *wi.LeaseID
+		}
+		newWI, err := w.simpleEvent(ctx, id, domain.EventWorkLeaseReleased, payload, false)
+		if err != nil {
+			return nil, err
+		}
+		w.Logger().InfoContext(ctx, "lease released",
+			slog.String("work_item", string(id)),
+			slog.Int64("lease_dur_held_ms", heldMs),
+		)
+		return &LeaseReleaseResult{WorkItem: newWI, LeaseDurHeldMs: heldMs}, nil
+	})
 }
 
 // StartResult carries the new attempt ID.
@@ -962,67 +978,73 @@ func (w *WorkOps) Start(ctx context.Context, id domain.WorkItemID) (*StartResult
 }
 
 func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary string) (*domain.WorkItem, error) {
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt; start one first")
-	}
-	wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
-		domain.ExecutionCompletedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary}, false)
-	if err != nil {
-		return nil, err
-	}
-	return w.releaseOwn(ctx, wi, "attempt completed")
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi == nil || wi.CurrentAttempt == nil {
+			return nil, fmt.Errorf("no active attempt; start one first")
+		}
+		wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
+			domain.ExecutionCompletedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary}, false)
+		if err != nil {
+			return nil, err
+		}
+		return w.releaseOwn(ctx, wi, "attempt completed")
+	})
 }
 
 func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string, retryable bool) (*domain.WorkItem, error) {
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt; start one first")
-	}
-	return w.simpleEvent(ctx, id, domain.EventWorkExecutionFailed,
-		domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi == nil || wi.CurrentAttempt == nil {
+			return nil, fmt.Errorf("no active attempt; start one first")
+		}
+		return w.simpleEvent(ctx, id, domain.EventWorkExecutionFailed,
+			domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
+	})
 }
 
 // Checkpoint records progress and renews the lease, so that work which keeps
 // checkpointing keeps its lease. The checkpoint stands even if the lease can't
 // be renewed.
 func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary string, progress float64) (*domain.WorkItem, error) {
-	if err := checkFraction("progress", progress); err != nil {
-		return nil, err
-	}
-	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt; start one first")
-	}
-	wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
-		domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)
-	if err != nil {
-		return nil, err
-	}
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		if err := checkFraction("progress", progress); err != nil {
+			return nil, err
+		}
+		wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi == nil || wi.CurrentAttempt == nil {
+			return nil, fmt.Errorf("no active attempt; start one first")
+		}
+		wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
+			domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)
+		if err != nil {
+			return nil, err
+		}
 
-	// Where renewals are limited, frequent checkpoints must not use them all up
-	// at once: wait until half the default duration has passed.
-	policy := w.leasePolicy(ctx, wi.Kind)
-	if policy.MaxRenewals > 0 && wi.LeaseExpiresAt != nil &&
-		time.Until(*wi.LeaseExpiresAt) > time.Duration(policy.DefaultDurationSec)*time.Second/2 {
-		return wi, nil
-	}
-	renewed, err := w.LeaseRenew(ctx, id, 0)
-	if err != nil {
-		w.Logger().WarnContext(ctx, "checkpoint did not renew the lease",
-			slog.String("work_item_id", string(id)), slog.Any("err", err))
-		return wi, nil
-	}
-	return renewed.WorkItem, nil
+		// Where renewals are limited, frequent checkpoints must not use them all up
+		// at once: wait until half the default duration has passed.
+		policy := w.leasePolicy(ctx, wi.Kind)
+		if policy.MaxRenewals > 0 && wi.LeaseExpiresAt != nil &&
+			time.Until(*wi.LeaseExpiresAt) > time.Duration(policy.DefaultDurationSec)*time.Second/2 {
+			return wi, nil
+		}
+		renewed, err := w.LeaseRenew(ctx, id, 0)
+		if err != nil {
+			w.Logger().WarnContext(ctx, "checkpoint did not renew the lease",
+				slog.String("work_item_id", string(id)), slog.Any("err", err))
+			return wi, nil
+		}
+		return renewed.WorkItem, nil
+	})
 }
 
 func (w *WorkOps) Block(ctx context.Context, id domain.WorkItemID, reason string) (*domain.WorkItem, error) {

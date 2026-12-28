@@ -71,7 +71,9 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
 	}
-	changes, err := engine.ApplySyncWithChanges(ctx, resp, defaultServerNodeID)
+	changes, err := locked(w, ctx, func(ctx context.Context) ([]store.SharedIDChange, error) {
+		return engine.ApplySyncWithChanges(ctx, resp, defaultServerNodeID)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("applying sync response: %w", err)
 	}

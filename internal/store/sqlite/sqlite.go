@@ -25,7 +25,11 @@ type Store struct {
 var _ store.DB = (*Store)(nil)
 
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on")
+	// Several agents may use a project at once. Wait for each other's writes
+	// instead of failing, and take the write lock at the start of a transaction:
+	// one that first reads cannot wait for it later. Foreign keys are not
+	// enforced, because events can arrive before those they refer to.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
