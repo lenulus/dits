@@ -611,6 +611,9 @@ func TestCompleteFinishesTheItem(t *testing.T) {
 	if out := p.ok("work", "close", "ACME-1"); !strings.Contains(out, "Already closed") {
 		t.Errorf("close after complete: %s", out)
 	}
+	if out := p.fails("work", "lease", "ACME-1"); !strings.Contains(out, "is closed") {
+		t.Errorf("lease after complete: %s", out)
+	}
 	if out := p.ok("work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
 		t.Errorf("inbox: %s", out)
 	}

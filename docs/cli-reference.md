@@ -189,7 +189,7 @@ A main text shown as an argument, such as the summary of `checkpoint`, can also 
 dits work lease <id> [--offline]
 ```
 
-Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased.
+Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased, or closed.
 
 If the project has a server, this command syncs, and the server decides who gets the lease: of several that ask at once, one succeeds. If the server cannot be reached, the command fails. `--offline` leases anyway, but someone else may then do the same work; after a sync, one of the leases wins.
 

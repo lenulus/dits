@@ -845,6 +845,9 @@ func (w *WorkOps) newLease(ctx context.Context, id domain.WorkItemID) (*LeaseRes
 	if wi.LeaseHolder != nil {
 		return nil, nil, w.alreadyLeased(ctx, wi)
 	}
+	if wi.Status == domain.ClosedStatus {
+		return nil, nil, fmt.Errorf("%s is closed: the work is done. Choose another item or, to have it redone, reopen it first", DisplayID(wi))
+	}
 	heads, err := w.Proj.DB.GetHeads(ctx, id)
 	if err != nil {
 		return nil, nil, err
