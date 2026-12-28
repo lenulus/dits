@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // A signature is a version byte and then the Ed25519 signature. Those made

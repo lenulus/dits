@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/workops"
 	"github.com/spf13/cobra"
 )
 

@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // Identity holds an Ed25519 keypair for signing events.

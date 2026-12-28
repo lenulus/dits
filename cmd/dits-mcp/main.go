@@ -15,8 +15,8 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/lenulus/pf/internal/logging"
-	ditsmcp "github.com/lenulus/pf/internal/mcp"
+	"github.com/lenulus/dits/internal/logging"
+	ditsmcp "github.com/lenulus/dits/internal/mcp"
 )
 
 func main() { os.Exit(run()) }

@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/project"
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/project"
+	"github.com/lenulus/dits/internal/workops"
 	"github.com/spf13/cobra"
 )
 

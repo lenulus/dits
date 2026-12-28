@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/lenulus/pf/internal/store"
+	"github.com/lenulus/dits/internal/store"
 )
 
 // querier is what a database and a transaction in it have in common.

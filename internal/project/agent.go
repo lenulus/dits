@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lenulus/pf/internal/crypto"
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/crypto"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // AgentEnv names the agent that acts, where several share a project.

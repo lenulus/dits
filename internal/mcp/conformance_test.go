@@ -8,12 +8,12 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/project"
-	"github.com/lenulus/pf/internal/server"
-	"github.com/lenulus/pf/internal/store"
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/project"
+	"github.com/lenulus/dits/internal/server"
+	"github.com/lenulus/dits/internal/store"
+	"github.com/lenulus/dits/internal/workops"
 	mcpgo "github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 )

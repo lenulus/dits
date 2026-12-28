@@ -11,9 +11,9 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/lenulus/pf/internal/crypto"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/store"
+	"github.com/lenulus/dits/internal/crypto"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/store"
 )
 
 // SignatureMode controls how the engine handles event signatures during sync.

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // ItemView encodes a work item for a person's or an agent's tools to read. It

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/store"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/store"
 	"github.com/spf13/cobra"
 )
 

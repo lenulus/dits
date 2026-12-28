@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"context"
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/server"
-	"github.com/lenulus/pf/internal/store/sqlite"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/server"
+	"github.com/lenulus/dits/internal/store/sqlite"
 )
 
 // newServer runs a server, which wrap can put something in front of.

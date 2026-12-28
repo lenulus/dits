@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/store/sqlite"
-	dsync "github.com/lenulus/pf/internal/sync"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/store/sqlite"
+	dsync "github.com/lenulus/dits/internal/sync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

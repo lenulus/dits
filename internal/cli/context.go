@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/workops"
 	"github.com/spf13/cobra"
 )
 

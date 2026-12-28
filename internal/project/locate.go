@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // Locate finds the project for a directory: in it or above it or, in a linked

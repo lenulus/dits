@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // People returns the actors whose names are known here.

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/project"
-	"github.com/lenulus/pf/internal/store"
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/project"
+	"github.com/lenulus/dits/internal/store"
+	"github.com/lenulus/dits/internal/workops"
 )
 
 // newTestOps initializes a fresh DITS project in a temp dir and returns a

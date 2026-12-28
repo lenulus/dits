@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/server"
-	"github.com/lenulus/pf/internal/store/sqlite"
-	dsync "github.com/lenulus/pf/internal/sync"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/server"
+	"github.com/lenulus/dits/internal/store/sqlite"
+	dsync "github.com/lenulus/dits/internal/sync"
 )
 
 // tokenEnv holds the access token when --token-file isn't used. There is no

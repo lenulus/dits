@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // SignName makes the record with which an identity announces its name.

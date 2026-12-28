@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 type WorkItemFilter struct {

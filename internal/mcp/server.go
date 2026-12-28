@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lenulus/pf/internal/logging"
+	"github.com/lenulus/dits/internal/logging"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )

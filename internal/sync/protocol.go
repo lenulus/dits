@@ -1,6 +1,6 @@
 package sync
 
-import "github.com/lenulus/pf/internal/domain"
+import "github.com/lenulus/dits/internal/domain"
 
 // SyncRequest is sent by the client to the server.
 type SyncRequest struct {

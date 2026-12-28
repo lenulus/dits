@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/crypto"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/store"
-	"github.com/lenulus/pf/internal/store/sqlite"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/crypto"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/store"
+	"github.com/lenulus/dits/internal/store/sqlite"
 )
 
 const DitsDir = ".dits"

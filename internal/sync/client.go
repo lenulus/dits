@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lenulus/pf/internal/logging"
+	"github.com/lenulus/dits/internal/logging"
 )
 
 // Client handles HTTP communication with the sync server.

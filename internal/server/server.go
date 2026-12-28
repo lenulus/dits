@@ -17,11 +17,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/store"
-	dsync "github.com/lenulus/pf/internal/sync"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/store"
+	dsync "github.com/lenulus/dits/internal/sync"
 )
 
 type Server struct {

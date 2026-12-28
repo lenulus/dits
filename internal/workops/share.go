@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
-	dsync "github.com/lenulus/pf/internal/sync"
+	"github.com/lenulus/dits/internal/domain"
+	dsync "github.com/lenulus/dits/internal/sync"
 )
 
 // How long a command waits for the server when it was not asked to sync.

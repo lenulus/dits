@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/store"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/store"
 )
 
 // A project has a head for each item, a short ID for each and a name for each

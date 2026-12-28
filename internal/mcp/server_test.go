@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lenulus/pf/internal/project"
+	"github.com/lenulus/dits/internal/project"
 	mcpgo "github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 )

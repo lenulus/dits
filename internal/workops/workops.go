@@ -25,12 +25,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/crypto"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/project"
-	"github.com/lenulus/pf/internal/store"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/crypto"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/project"
+	"github.com/lenulus/dits/internal/store"
 )
 
 // WorkOps wraps an open project and exposes high-level work-item operations.

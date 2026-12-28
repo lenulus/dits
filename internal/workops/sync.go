@@ -12,11 +12,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/crypto"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/store"
-	dsync "github.com/lenulus/pf/internal/sync"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/crypto"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/store"
+	dsync "github.com/lenulus/dits/internal/sync"
 )
 
 const defaultServerNodeID = domain.NodeID("server")

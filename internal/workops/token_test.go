@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lenulus/pf/internal/blob"
-	"github.com/lenulus/pf/internal/domain"
-	"github.com/lenulus/pf/internal/logging"
-	"github.com/lenulus/pf/internal/project"
-	"github.com/lenulus/pf/internal/server"
-	"github.com/lenulus/pf/internal/store/sqlite"
-	"github.com/lenulus/pf/internal/workops"
+	"github.com/lenulus/dits/internal/blob"
+	"github.com/lenulus/dits/internal/domain"
+	"github.com/lenulus/dits/internal/logging"
+	"github.com/lenulus/dits/internal/project"
+	"github.com/lenulus/dits/internal/server"
+	"github.com/lenulus/dits/internal/store/sqlite"
+	"github.com/lenulus/dits/internal/workops"
 )
 
 // startServer runs a server requiring token and returns its URL.

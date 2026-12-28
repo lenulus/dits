@@ -1,4 +1,4 @@
-module github.com/lenulus/pf
+module github.com/lenulus/dits
 
 go 1.25.5
 

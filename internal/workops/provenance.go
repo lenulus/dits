@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // ModelEnv names the model that an agent runs on, for the record.

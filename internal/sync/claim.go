@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/dits/internal/domain"
 )
 
 // ClaimRequest asks the server for a lease. Events are those that take it, all
