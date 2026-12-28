@@ -12,7 +12,7 @@ DITS is a local-first, event-sourced distributed coordination system.
 
 Any number of commands can run at once; writes wait for each other. To keep agents apart, each needs an identity:
 
-- `--as <name>` on every command, or the environment variable `DITS_AGENT`, makes a command act as that agent. The first use creates its identity and gives it that name. `dits-mcp` takes `--as` and `DITS_AGENT` too.
+- `--as <name>` on every command, or the environment variable `DITS_AGENT`, makes a command act as that agent. The first use creates its identity and gives it that name; if whoever ran `dits init` has that name, it means them. `dits-mcp` takes `--as` and `DITS_AGENT` too.
 - In a linked git worktree, commands use the project of the main worktree, as an agent named after the directory, unless told otherwise.
 - Else commands act as whoever ran `dits init`.
 

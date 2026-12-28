@@ -14,6 +14,19 @@ import (
 // AgentEnv names the agent that acts, where several share a project.
 const AgentEnv = "DITS_AGENT"
 
+// HasAgent says if an agent of that name has acted in this project before.
+func (p *Project) HasAgent(name string) bool {
+	if domain.ValidateActorName(name) != nil {
+		return false
+	}
+	id, _ := crypto.LoadIdentity(p.agentDir(name))
+	return id != nil
+}
+
+func (p *Project) agentDir(name string) string {
+	return filepath.Join(p.Root, DitsDir, "agents", strings.ToLower(name))
+}
+
 // UseAgent makes the project act as one of several agents that share it. Each
 // has an identity of its own, made the first time it is used, so that leases
 // keep them apart and the history shows who did what.
@@ -21,8 +34,7 @@ func (p *Project) UseAgent(ctx context.Context, name string) error {
 	if err := domain.ValidateActorName(name); err != nil {
 		return err
 	}
-	agents := filepath.Join(p.Root, DitsDir, "agents")
-	dir := filepath.Join(agents, strings.ToLower(name))
+	dir := p.agentDir(name)
 	id, err := crypto.LoadIdentity(dir)
 	if err != nil {
 		return fmt.Errorf("loading the identity of agent %s: %w", name, err)

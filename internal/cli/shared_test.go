@@ -115,6 +115,12 @@ func TestServerGrantsLeases(t *testing.T) {
 	b.ok("--as", "w1", "work", "comment", "ACME-1", "hello")
 	b.ok("--as", "w1", "work", "create", "By an agent")
 	b.ok("--as", "w1", "work", "lease", "ACME-2")
+	// An agent of the same name elsewhere is someone else.
+	b.ok("sync")
+	c.ok("sync")
+	if got := c.json("--as", "w1", "identity", "show")["name"]; got != "w1-2" {
+		t.Errorf("agent with a taken name: %v", got)
+	}
 }
 
 func TestLeaseWithoutServer(t *testing.T) {

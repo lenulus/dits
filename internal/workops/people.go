@@ -59,7 +59,19 @@ func (w *WorkOps) SetName(ctx context.Context, name string) error {
 
 // useAgent acts as one of several agents that share the project. The first time,
 // it also takes the agent's name, with a number if someone else has it already.
+//
+// The owner of the project may already have that name, as on a machine of its
+// own. Then the owner is meant, not a second actor with nearly the same name.
 func (w *WorkOps) useAgent(ctx context.Context, agent string) error {
+	if !w.Proj.HasAgent(agent) {
+		p, err := w.People(ctx)
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(p.NameOf(p.Me), agent) {
+			return nil
+		}
+	}
 	if err := w.Proj.UseAgent(ctx, agent); err != nil {
 		return err
 	}

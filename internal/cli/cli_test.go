@@ -573,10 +573,11 @@ func TestAgentsInOneFolder(t *testing.T) {
 		t.Errorf("lease twice: %s", out)
 	}
 	p.ok("--as", "w1", "work", "complete", "ACME-1", "x")
-	// Someone else called w1 joined: the agent keeps its identity.
+	// The owner's own name means the owner, not a second agent.
 	p.ok("identity", "name", "w3")
-	if got := p.json("--as", "w3", "identity", "show")["name"]; got != "w3-2" {
-		t.Errorf("agent with a taken name: %v", got)
+	owner := p.json("identity", "show")
+	if got := p.json("--as", "W3", "identity", "show"); got["actor_id"] != owner["actor_id"] || got["name"] != "w3" {
+		t.Errorf("acting under the owner's name: %v, want %v", got, owner)
 	}
 }
 
