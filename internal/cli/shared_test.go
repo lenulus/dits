@@ -243,8 +243,11 @@ func TestExitStatusWithoutTheServer(t *testing.T) {
 	p.exits(4, "work", "ready")
 	p.exits(4, "work", "list")
 	ts.Close()
-	p.exits(3, "work", "ready")
-	p.exits(3, "work", "list")
+	for _, cmd := range []string{"ready", "list"} {
+		if out := p.exits(3, "work", cmd); !strings.Contains(out, "there may be some") || strings.Contains(out, "every item is finished") {
+			t.Errorf("%s: %s", cmd, out)
+		}
+	}
 	p.exits(1, "work", "lease", "--next")
 	p.exits(1, "work", "lease", "--next", "--wait")
 }
