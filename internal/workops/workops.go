@@ -686,7 +686,7 @@ func (w *WorkOps) Unassign(ctx context.Context, id domain.WorkItemID, assignee d
 }
 
 func (w *WorkOps) Link(ctx context.Context, id domain.WorkItemID, relationType string, target domain.WorkItemID) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkLinked, domain.RelationPayload{RelationType: relationType, TargetWorkItem: target}, false)
+	return w.simpleEvent(ctx, id, domain.EventWorkLinked, domain.RelationPayload{RelationType: relationType, TargetWorkItem: target}, true)
 }
 
 func (w *WorkOps) Unlink(ctx context.Context, id domain.WorkItemID, relationType string, target domain.WorkItemID) (*domain.WorkItem, error) {
@@ -1082,7 +1082,7 @@ func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary st
 		return nil, err
 	}
 	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt")
+		return nil, fmt.Errorf("no active attempt; start one first")
 	}
 	return w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
 		domain.ExecutionCompletedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary}, false)
@@ -1094,7 +1094,7 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 		return nil, err
 	}
 	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt")
+		return nil, fmt.Errorf("no active attempt; start one first")
 	}
 	return w.simpleEvent(ctx, id, domain.EventWorkExecutionFailed,
 		domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
@@ -1109,7 +1109,7 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 		return nil, err
 	}
 	if wi == nil || wi.CurrentAttempt == nil {
-		return nil, fmt.Errorf("no active attempt")
+		return nil, fmt.Errorf("no active attempt; start one first")
 	}
 	wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
 		domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)

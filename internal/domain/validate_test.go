@@ -193,3 +193,9 @@ func TestValidateEvent_ReviewStatusFromReviewWorkflow(t *testing.T) {
 	}
 	assert.NoError(t, ValidateEvent(e, meta))
 }
+
+func TestValidateRelationType(t *testing.T) {
+	e := Event{Type: EventWorkLinked, Payload: MustMarshalPayload(RelationPayload{RelationType: "nonsense"})}
+	assert.Error(t, ValidateEvent(e, &MetaConfig{RelationTypes: []RelationType{{Slug: "blocks"}}}))
+	assert.NoError(t, ValidateEvent(e, &MetaConfig{}), "a project that defines none allows any")
+}

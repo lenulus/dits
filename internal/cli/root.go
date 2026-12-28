@@ -65,8 +65,30 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 		cliLogger = logging.New(os.Stderr, level, flagLogFormat)
+		if !cmd.Flags().Changed("log-level") {
+			cliLogger = slog.New(withoutRejections{cliLogger.Handler()})
+		}
 		return nil
 	},
+}
+
+// withoutRejections drops the log line for a refused event, because the command
+// reports the same reason as its error.
+type withoutRejections struct{ slog.Handler }
+
+func (h withoutRejections) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "event rejected" {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h withoutRejections) WithAttrs(a []slog.Attr) slog.Handler {
+	return withoutRejections{h.Handler.WithAttrs(a)}
+}
+
+func (h withoutRejections) WithGroup(name string) slog.Handler {
+	return withoutRejections{h.Handler.WithGroup(name)}
 }
 
 func Execute() {

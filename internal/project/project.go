@@ -149,7 +149,7 @@ func FindRoot() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("not a DITS project (no .dits directory found)")
+			return "", fmt.Errorf("not a DITS project (no .dits directory here or above); run 'dits init --project <KEY>' to create one")
 		}
 		dir = parent
 	}
