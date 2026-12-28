@@ -249,7 +249,9 @@ Begins another execution attempt after one failed. The first attempt begins with
 dits work complete <id> [<summary>] [--keep-open]
 ```
 
-Finishes an item: completes the current execution attempt, closes the item and releases your lease. Requires the lease, unless your attempt was interrupted. Items that waited for it are then ready.
+If your lease has run out, `complete`, `fail` and `checkpoint` first ask the server whether you still have the item. If nobody took it, you get the lease back and the work is recorded. If someone else took it over, the command fails, says who, and records nothing, so that the work is not done twice. If the server cannot be reached, the work is recorded, with a warning.
+
+Finishes an item: completes the current execution attempt, closes the item and releases your lease. Requires the lease. Items that waited for it are then ready.
 
 The item stays open, but out of the ready queue, if:
 - its kind requires approvals that it does not have (`dits meta review-policy`), or a requested review has no verdict yet

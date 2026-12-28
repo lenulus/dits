@@ -1248,10 +1248,17 @@ type CompleteResult struct {
 // Complete ends the attempt and closes the item, unless keepOpen is set or
 // something else has to happen first, such as an approval.
 func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary string, keepOpen bool) (*CompleteResult, error) {
+	_, err := w.keepTurn(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	return shared(w, ctx, func(ctx context.Context) (*CompleteResult, error) {
 		return locked(w, ctx, func(ctx context.Context) (*CompleteResult, error) {
 			wi, meta, err := w.itemAndMeta(ctx, id)
 			if err != nil {
+				return nil, err
+			}
+			if err := w.checkTurn(ctx, wi); err != nil {
 				return nil, err
 			}
 			attemptID, err := w.attempt(ctx, wi, "complete")
@@ -1330,13 +1337,20 @@ func (w *WorkOps) judge(ctx context.Context, id domain.WorkItemID, etype domain.
 }
 
 func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string, retryable bool) (*domain.WorkItem, error) {
+	_, err := w.keepTurn(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	return shared(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
 		return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
-			wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+			wi, err := w.getWorkItem(ctx, id)
 			if err != nil {
 				return nil, err
 			}
-			if wi == nil || wi.CurrentAttempt == nil {
+			if err := w.checkTurn(ctx, wi); err != nil {
+				return nil, err
+			}
+			if wi.CurrentAttempt == nil {
 				// Not begun here: a repeated fail would then count as another failure.
 				return nil, fmt.Errorf("no attempt is running, so none can fail; if the last one ended and you tried again, start one first")
 			}
@@ -1348,8 +1362,12 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 
 // Checkpoint records progress and renews the lease, so that work which keeps
 // checkpointing keeps its lease. The checkpoint stands even if the lease can't
-// be renewed.
+// be renewed, but not if someone else has the item by now.
 func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary string, progress float64) (*domain.WorkItem, error) {
+	again, err := w.keepTurn(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	return shared(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
 		return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
 			if err := checkFraction("progress", progress); err != nil {
@@ -1357,6 +1375,9 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 			}
 			wi, err := w.getWorkItem(ctx, id)
 			if err != nil {
+				return nil, err
+			}
+			if err := w.checkTurn(ctx, wi); err != nil {
 				return nil, err
 			}
 			attemptID, err := w.attempt(ctx, wi, "checkpoint")
@@ -1367,6 +1388,10 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 				domain.CheckpointedPayload{AttemptID: attemptID, Summary: summary, Progress: progress}, false)
 			if err != nil {
 				return nil, err
+			}
+
+			if again {
+				w.notify("Your lease on %s had run out. Nobody had taken the item, so you have it again.", DisplayID(wi))
 			}
 
 			// Where renewals are limited, frequent checkpoints must not use them all up
@@ -1380,6 +1405,9 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 			if err != nil {
 				w.Logger().WarnContext(ctx, "checkpoint did not renew the lease",
 					slog.String("work_item_id", string(id)), slog.Any("err", err))
+				if wi.LeaseExpiresAt == nil || time.Now().After(*wi.LeaseExpiresAt) {
+					return w.getWorkItem(ctx, id) // without the lease that has run out
+				}
 				return wi, nil
 			}
 			return renewed.WorkItem, nil
