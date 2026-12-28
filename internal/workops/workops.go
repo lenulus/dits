@@ -176,6 +176,10 @@ func (w *WorkOps) AppendAndMaterialize(ctx context.Context, workItemID domain.Wo
 
 		log := w.Logger()
 		if err := domain.ValidateProtocolFull(event, existing, hasEvent); err != nil {
+			var other *domain.NotHolderError
+			if errors.As(err, &other) {
+				return nil, w.explainNotHolder(ctx, other)
+			}
 			log.ErrorContext(ctx, "event rejected",
 				slog.String("type", string(event.Type)),
 				slog.String("work_item", string(workItemID)),
@@ -1393,4 +1397,18 @@ func (w *WorkOps) alreadyLeased(ctx context.Context, wi *domain.WorkItem) error 
 		holder = who.Show(*wi.LeaseHolder)
 	}
 	return fmt.Errorf("already leased by %s until %s; choose another item", holder, until)
+}
+
+// explainNotHolder names both actors: they may be the same agent, which did not
+// say who it is every time.
+func (w *WorkOps) explainNotHolder(ctx context.Context, e *domain.NotHolderError) error {
+	who, err := w.People(ctx)
+	if err != nil {
+		return e
+	}
+	me := who.NameOf(e.Actor)
+	if me == "" {
+		me = string(e.Actor)
+	}
+	return fmt.Errorf("%s: %s holds the lease, and you act as %s. If you leased it, act under the same name again: --as <name>, or %s", e.Action, who.Show(e.Holder), me, project.AgentEnv)
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/lenulus/pf/internal/domain"
 )
 
 // Locate finds the project for a directory: in it or above it or, in a linked
@@ -90,7 +92,10 @@ var notInNames = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // agentNameFor turns a directory's name into one that an agent can have.
 func agentNameFor(dir string) string {
-	name := "wt-" + strings.Trim(notInNames.ReplaceAllString(dir, "-"), "-._")
+	name := strings.Trim(notInNames.ReplaceAllString(dir, "-"), "-._")
+	if domain.ValidateActorName(name[:min(len(name), 36)]) != nil {
+		name = "wt-" + name // such as "me"
+	}
 	if len(name) > 36 { // leaves room for a number if the name is taken
 		name = name[:36]
 	}

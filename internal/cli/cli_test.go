@@ -560,6 +560,9 @@ func TestAgentsInOneFolder(t *testing.T) {
 	} {
 		p.fails(args...)
 	}
+	if out := p.fails("--as", "w2", "work", "checkpoint", "ACME-1", "x"); !strings.Contains(out, "w1 holds the lease, and you act as w2") {
+		t.Errorf("checkpoint by another: %s", out)
+	}
 	if out := p.ok("--as", "w2", "work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
 		t.Errorf("w2's inbox: %s", out)
 	}

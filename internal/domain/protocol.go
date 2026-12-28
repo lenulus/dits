@@ -60,7 +60,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot release lease: no active lease")
 		}
 		if e.ActorID != *wi.LeaseHolder {
-			return fmt.Errorf("cannot release lease: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
+			return notHolder("cannot release lease", e.ActorID, *wi.LeaseHolder)
 		}
 		// Validate lease identity if provided.
 		var p LeaseReleasedPayload
@@ -78,7 +78,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot renew lease: no active lease")
 		}
 		if e.ActorID != *wi.LeaseHolder {
-			return fmt.Errorf("cannot renew lease: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
+			return notHolder("cannot renew lease", e.ActorID, *wi.LeaseHolder)
 		}
 		var p LeaseRenewedPayload
 		if err := json.Unmarshal(e.Payload, &p); err == nil {
@@ -98,7 +98,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot start execution: no active lease; lease the item first")
 		}
 		if e.ActorID != *wi.LeaseHolder {
-			return fmt.Errorf("cannot start execution: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
+			return notHolder("cannot start execution", e.ActorID, *wi.LeaseHolder)
 		}
 		for _, a := range wi.Attempts {
 			if a.Status == "running" && a.Authoritative {
@@ -114,7 +114,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot complete/fail attempt: no active attempt")
 		}
 		if wi.LeaseHolder != nil && e.ActorID != *wi.LeaseHolder {
-			return fmt.Errorf("cannot complete/fail attempt: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
+			return notHolder("cannot complete/fail attempt", e.ActorID, *wi.LeaseHolder)
 		}
 		var p struct {
 			AttemptID AttemptID `json:"attempt_id"`
@@ -135,7 +135,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot checkpoint: no active attempt")
 		}
 		if wi.LeaseHolder != nil && e.ActorID != *wi.LeaseHolder {
-			return fmt.Errorf("cannot checkpoint: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
+			return notHolder("cannot checkpoint", e.ActorID, *wi.LeaseHolder)
 		}
 
 	case EventWorkBlocked:
@@ -326,4 +326,18 @@ func findAttemptInSlice(attempts []ExecutionAttempt, id AttemptID) *ExecutionAtt
 		}
 	}
 	return nil
+}
+
+// NotHolderError refuses an action that only the holder of the lease may do.
+type NotHolderError struct {
+	Action        string // e.g. "cannot checkpoint"
+	Actor, Holder ActorID
+}
+
+func (e *NotHolderError) Error() string {
+	return fmt.Sprintf("%s: actor %s is not lease holder %s", e.Action, e.Actor, e.Holder)
+}
+
+func notHolder(action string, actor, holder ActorID) error {
+	return &NotHolderError{action, actor, holder}
 }

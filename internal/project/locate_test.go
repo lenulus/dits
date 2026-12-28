@@ -34,13 +34,15 @@ func TestLocate(t *testing.T) {
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "x")
 	git(t, repo, "worktree", "add", "-q", "-b", "fix", filepath.Join(top, "fix login!"))
 	git(t, repo, "worktree", "add", "-q", filepath.Join(repo, "inside"))
+	git(t, repo, "worktree", "add", "-q", filepath.Join(top, "me"))
 	require.NoError(t, os.Mkdir(filepath.Join(top, "fix login!", "deep"), 0o755))
 
 	for dir, worktree := range map[string]string{
 		repo: "", filepath.Join(repo, "sub"): "",
-		filepath.Join(top, "fix login!"):         "wt-fix-login",
-		filepath.Join(top, "fix login!", "deep"): "wt-fix-login",
-		filepath.Join(repo, "inside"):            "wt-inside",
+		filepath.Join(top, "fix login!"):         "fix-login",
+		filepath.Join(top, "fix login!", "deep"): "fix-login",
+		filepath.Join(repo, "inside"):            "inside",
+		filepath.Join(top, "me"):                 "wt-me",
 	} {
 		root, name, err := project.Locate(dir)
 		require.NoError(t, err, dir)
