@@ -1,65 +1,106 @@
 package domain
 
-import "sort"
+import (
+	"container/heap"
+	"errors"
+)
 
-// CausalOrder returns events in deterministic causal order using Kahn's algorithm.
-// Tiebreak for concurrent events: timestamp ascending, then EventID lexically ascending.
+// ErrCycle means that events name each other as parents in a circle, so that
+// none of them can have come first. No honest client makes such events.
+var ErrCycle = errors.New("events follow each other in a circle")
+
+// CausalOrder returns events with parents before children. Between events that
+// don't follow each other, the earlier one comes first, or the lower ID.
+//
+// Every event is returned, those in a circle too: the earliest of what is left
+// then goes first. CheckAcyclic tells if there is a circle.
 func CausalOrder(events []Event) []Event {
-	if len(events) <= 1 {
-		return events
+	ordered, _ := causalOrder(events)
+	return ordered
+}
+
+// CheckAcyclic returns ErrCycle if events follow each other in a circle.
+func CheckAcyclic(events []Event) error {
+	if _, circular := causalOrder(events); circular {
+		return ErrCycle
 	}
+	return nil
+}
 
-	// Build adjacency: parent -> children, and in-degree map.
-	eventMap := make(map[EventID]*Event, len(events))
-	eventSet := make(map[EventID]struct{}, len(events))
-	children := make(map[EventID][]EventID)
-	inDegree := make(map[EventID]int, len(events))
-
+func causalOrder(events []Event) (ordered []Event, circular bool) {
+	at := make(map[EventID]int, len(events))
 	for i := range events {
-		e := &events[i]
-		eventMap[e.ID] = e
-		eventSet[e.ID] = struct{}{}
-		inDegree[e.ID] = 0
+		at[events[i].ID] = i
 	}
-
-	// Only count parent edges where the parent is in our event set.
-	for i := range events {
-		e := &events[i]
-		for _, pid := range e.ParentEventIDs {
-			if _, ok := eventSet[pid]; ok {
-				inDegree[e.ID]++
-				children[pid] = append(children[pid], e.ID)
+	children := make([][]int, len(events))
+	waitsFor := make([]int, len(events)) // parents not yet returned
+	for id, i := range at {
+		for _, parent := range events[i].ParentEventIDs {
+			if p, ok := at[parent]; ok {
+				children[p] = append(children[p], at[id])
+				waitsFor[i]++
 			}
 		}
 	}
 
-	// Collect roots (in-degree 0).
-	var queue []EventID
-	for id, deg := range inDegree {
-		if deg == 0 {
-			queue = append(queue, id)
+	free := &earliest{events: events}
+	for _, i := range at {
+		if waitsFor[i] == 0 {
+			free.at = append(free.at, i)
 		}
 	}
-	sortEventIDs(queue, eventMap)
+	heap.Init(free)
 
-	result := make([]Event, 0, len(events))
-	for len(queue) > 0 {
-		// Pop first (lowest priority).
-		curr := queue[0]
-		queue = queue[1:]
-		result = append(result, *eventMap[curr])
-
-		for _, childID := range children[curr] {
-			inDegree[childID]--
-			if inDegree[childID] == 0 {
-				queue = append(queue, childID)
+	ordered = make([]Event, 0, len(at))
+	done := make([]bool, len(events))
+	for len(ordered) < len(at) {
+		if free.Len() == 0 {
+			circular = true
+			first := -1
+			for _, i := range at {
+				if !done[i] && (first < 0 || free.before(i, first)) {
+					first = i
+				}
+			}
+			heap.Push(free, first)
+		}
+		i := heap.Pop(free).(int)
+		if done[i] {
+			continue
+		}
+		done[i] = true
+		ordered = append(ordered, events[i])
+		for _, child := range children[i] {
+			if waitsFor[child]--; waitsFor[child] == 0 && !done[child] {
+				heap.Push(free, child)
 			}
 		}
-		// Re-sort queue after adding new candidates.
-		sortEventIDs(queue, eventMap)
 	}
+	return ordered, circular
+}
 
-	return result
+// earliest is a heap of indexes of events.
+type earliest struct {
+	events []Event
+	at     []int
+}
+
+func (h *earliest) before(i, j int) bool {
+	a, b := &h.events[i], &h.events[j]
+	if !a.Timestamp.Equal(b.Timestamp) {
+		return a.Timestamp.Before(b.Timestamp)
+	}
+	return a.ID < b.ID
+}
+
+func (h *earliest) Len() int           { return len(h.at) }
+func (h *earliest) Less(i, j int) bool { return h.before(h.at[i], h.at[j]) }
+func (h *earliest) Swap(i, j int)      { h.at[i], h.at[j] = h.at[j], h.at[i] }
+func (h *earliest) Push(x any)         { h.at = append(h.at, x.(int)) }
+func (h *earliest) Pop() any {
+	last := h.at[len(h.at)-1]
+	h.at = h.at[:len(h.at)-1]
+	return last
 }
 
 // Heads returns the DAG tip events (events that are not a parent of any other event in the set).
@@ -85,16 +126,4 @@ func Heads(events []Event) []EventID {
 		}
 	}
 	return heads
-}
-
-// sortEventIDs sorts event IDs by: timestamp ascending, then EventID lexically ascending.
-func sortEventIDs(ids []EventID, eventMap map[EventID]*Event) {
-	sort.Slice(ids, func(i, j int) bool {
-		ei := eventMap[ids[i]]
-		ej := eventMap[ids[j]]
-		if !ei.Timestamp.Equal(ej.Timestamp) {
-			return ei.Timestamp.Before(ej.Timestamp)
-		}
-		return ei.ID < ej.ID
-	})
 }

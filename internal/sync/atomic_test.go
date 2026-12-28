@@ -146,3 +146,20 @@ func TestKnownEventsStayAsTheyAre(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []domain.EventID{b.ID}, heads)
 }
+
+func TestEventsInACircleAreRefused(t *testing.T) {
+	ctx := context.Background()
+	server := setupDB(t, "server")
+	a, b := created("1"), created("1")
+	b.ID, b.Type, b.Payload = "evt_1b", domain.EventWorkCommented, domain.MustMarshalPayload(domain.CommentPayload{Body: "x"})
+	a.ParentEventIDs, b.ParentEventIDs = []domain.EventID{b.ID}, []domain.EventID{a.ID}
+	push := func(e domain.Event) error {
+		_, err := dsync.NewEngine(server).HandleSync(ctx, dsync.SyncRequest{NodeID: "c", ProjectKey: "TEST", Events: []domain.Event{e}})
+		return err
+	}
+	require.NoError(t, push(a)) // its parent may still come
+	require.ErrorIs(t, push(b), domain.ErrCycle)
+	has, err := server.HasEvent(ctx, b.ID)
+	require.NoError(t, err)
+	assert.False(t, has)
+}

@@ -533,8 +533,10 @@ func (e *Engine) rematerialize(ctx context.Context, workItemID domain.WorkItemID
 		return nil
 	}
 
-	ordered := domain.CausalOrder(events)
-	wi, err := domain.Reduce(ordered)
+	if err := domain.CheckAcyclic(events); err != nil {
+		return err
+	}
+	wi, err := domain.Reduce(domain.CausalOrder(events))
 	if err != nil {
 		return err
 	}
