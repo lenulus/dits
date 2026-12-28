@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -47,6 +48,7 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 
 	// v1 protocol endpoints (sync, blobs)
 	r.Post("/api/v1/sync", s.handleSync)
+	r.Post("/api/v1/claim", s.handleClaim)
 	r.Get("/api/v1/health", s.handleHealth)
 	r.Post("/api/v1/blobs/check", s.handleBlobCheck)
 	r.Put("/api/v1/blobs/{hash}", s.handleBlobUpload)
@@ -115,12 +117,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Sync ingests events inside multiple transactions on independent
-	// connections. SQLite only allows one writer at a time, so two
-	// concurrent sync requests race for the write lock and one fails with
-	// SQLITE_BUSY even with _busy_timeout set. Serialize sync at the
-	// handler boundary — read endpoints (v2 query API, blob GETs) stay
-	// concurrent because WAL keeps reads non-blocking.
+	// A sync reads and writes in several transactions, which must not mix with
+	// another's. Read endpoints (v2 query API, blob GETs) stay concurrent,
+	// because WAL keeps reads non-blocking.
 	s.syncLock.Lock()
 	defer s.syncLock.Unlock()
 
@@ -156,6 +155,31 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
+}
+
+// handleClaim answers 200 if the lease is granted, 409 if the client must sync
+// first, and 403 if the item cannot be leased.
+func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
+	var req dsync.ClaimRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.jsonError(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	s.syncLock.Lock()
+	defer s.syncLock.Unlock()
+
+	ctx := logging.WithRequestID(r.Context(), middleware.GetReqID(r.Context()))
+	err := s.engine.HandleClaim(ctx, req)
+	s.logger.InfoContext(ctx, "claim", slog.String("actor_id", string(req.ActorID)), slog.Any("refused", err))
+	switch {
+	case errors.Is(err, dsync.ErrClaimStale):
+		s.jsonError(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		s.jsonError(w, err.Error(), http.StatusForbidden)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte("{}\n"))
+	}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

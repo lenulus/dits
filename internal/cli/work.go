@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ func openWorkOps() (*workops.WorkOps, error) {
 		return nil, err
 	}
 	w.SetLogger(cliLogger)
+	w.OnNotice = func(msg string) { fmt.Fprintln(os.Stderr, "Note: "+msg) }
 	return w, nil
 }
 

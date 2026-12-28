@@ -58,7 +58,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create leased: %v", err)
 	}
-	if _, err := w.Lease(ctx, leased.WorkItem.ID); err != nil {
+	if _, err := w.Lease(ctx, leased.WorkItem.ID, false); err != nil {
 		t.Fatalf("lease leased: %v", err)
 	}
 
@@ -86,7 +86,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create running: %v", err)
 	}
-	if _, err := w.Lease(ctx, running.WorkItem.ID); err != nil {
+	if _, err := w.Lease(ctx, running.WorkItem.ID, false); err != nil {
 		t.Fatalf("lease running: %v", err)
 	}
 	if _, err := w.Start(ctx, running.WorkItem.ID); err != nil {
@@ -105,7 +105,7 @@ func TestReadyFilterConformance(t *testing.T) {
 			t.Fatalf("create %s: %v", title, err)
 		}
 		id := item.WorkItem.ID
-		if _, err := w.Lease(ctx, id); err != nil {
+		if _, err := w.Lease(ctx, id, false); err != nil {
 			t.Fatalf("lease %s: %v", title, err)
 		}
 		started, err := w.Start(ctx, id)
@@ -135,7 +135,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create failed: %v", err)
 	}
-	if _, err := w.Lease(ctx, failed.WorkItem.ID); err != nil {
+	if _, err := w.Lease(ctx, failed.WorkItem.ID, false); err != nil {
 		t.Fatalf("lease failed: %v", err)
 	}
 	if _, err := w.Start(ctx, failed.WorkItem.ID); err != nil {

@@ -1,0 +1,150 @@
+package cli
+
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"context"
+	"github.com/lenulus/pf/internal/blob"
+	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/server"
+	"github.com/lenulus/pf/internal/store/sqlite"
+)
+
+// newServer runs a server, which wrap can put something in front of.
+func newServer(t *testing.T, wrap func(http.Handler) http.Handler) *httptest.Server {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(dir, "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	meta := domain.DefaultMetaConfig("ACME")
+	if err := db.SaveMeta(context.Background(), &meta); err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := blob.NewFSStore(filepath.Join(dir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(db, blobs, slog.New(slog.DiscardHandler))
+	srv.SetSignatureMode("reject")
+	var h http.Handler = srv
+	if wrap != nil {
+		h = wrap(srv)
+	}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func joined(t *testing.T, url string) cliProject {
+	p := newProject(t)
+	p.ok("remote", "set", url)
+	p.ok("sync")
+	return p
+}
+
+func TestServerGrantsLeases(t *testing.T) {
+	ts := newServer(t, nil)
+	a := joined(t, ts.URL)
+	a.ok("work", "create", "T")
+	a.ok("sync")
+	machines := []cliProject{a}
+	for range 5 {
+		machines = append(machines, joined(t, ts.URL))
+	}
+
+	// All believe the item is free, and ask at the same time.
+	type result struct {
+		p   cliProject
+		out string
+		err error
+	}
+	results := make(chan result, len(machines))
+	for _, p := range machines {
+		go func() {
+			out, errOut, err := p.run("work", "lease", "ACME-1")
+			results <- result{p, out + errOut, err}
+		}()
+	}
+	var winner cliProject
+	losers := []cliProject{}
+	for range machines {
+		r := <-results
+		if r.err == nil {
+			winner = r.p
+		} else {
+			losers = append(losers, r.p)
+			if !strings.Contains(r.out, "already leased by") {
+				t.Errorf("a loser was told: %s", r.out)
+			}
+		}
+	}
+	if len(losers) != len(machines)-1 {
+		t.Fatalf("%d of %d got the lease", len(machines)-len(losers), len(machines))
+	}
+
+	// Others see progress without the winner running sync, and can go on once it
+	// is done.
+	winner.ok("work", "start", "ACME-1")
+	winner.ok("work", "checkpoint", "ACME-1", "Half way")
+	b, c := losers[0], losers[1]
+	b.ok("sync")
+	if out := b.ok("work", "show", "ACME-1"); !strings.Contains(out, "Half way") {
+		t.Errorf("the checkpoint did not arrive: %s", out)
+	}
+	winner.ok("work", "lease-release", "ACME-1")
+	if out := c.ok("work", "lease", "ACME-1"); !strings.Contains(out, "You take over") {
+		t.Errorf("taking over: %s", out)
+	}
+	c.ok("work", "start", "ACME-1")
+	c.ok("work", "complete", "ACME-1", "Done")
+	for _, p := range machines {
+		p.ok("sync")
+		if out := p.ok("work", "show", "ACME-1"); !strings.Contains(out, "Completed:") || strings.Contains(out, "Leased by") {
+			t.Errorf("not the same everywhere: %s", out)
+		}
+	}
+	// An agent's events are accepted although the machine presents its owner's key.
+	b.ok("--as", "w1", "work", "comment", "ACME-1", "hello")
+	b.ok("--as", "w1", "work", "create", "By an agent")
+	b.ok("--as", "w1", "work", "lease", "ACME-2")
+}
+
+func TestLeaseWithoutServer(t *testing.T) {
+	ts := newServer(t, nil)
+	p := joined(t, ts.URL)
+	p.ok("work", "create", "T")
+	ts.Close()
+	if out := p.fails("work", "lease", "ACME-1"); !strings.Contains(out, "--offline") {
+		t.Errorf("lease: %s", out)
+	}
+	p.ok("work", "lease", "ACME-1", "--offline")
+	// Work goes on, with a note that others cannot see it.
+	if _, errOut, err := p.run("work", "start", "ACME-1"); err != nil || !strings.Contains(errOut, "do not see it yet") {
+		t.Errorf("start: %v %s", err, errOut)
+	}
+}
+
+func TestLeaseFromOldServer(t *testing.T) {
+	ts := newServer(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/claim" {
+				http.NotFound(w, r)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	p := joined(t, ts.URL)
+	p.ok("work", "create", "T")
+	if _, errOut, err := p.run("work", "lease", "ACME-1"); err != nil || !strings.Contains(errOut, "too old") {
+		t.Errorf("lease: %v %s", err, errOut)
+	}
+}

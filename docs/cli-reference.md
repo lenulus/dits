@@ -8,6 +8,16 @@ dits [command]
 
 DITS is a local-first, event-sourced distributed coordination system.
 
+### Several agents in one project
+
+Any number of commands can run at once; writes wait for each other. To keep agents apart, each needs an identity:
+
+- `--as <name>` on every command, or the environment variable `DITS_AGENT`, makes a command act as that agent. The first use creates its identity and gives it that name. `dits-mcp` takes `--as` and `DITS_AGENT` too.
+- In a linked git worktree, commands use the project of the main worktree, as an agent called `wt-<directory>`, unless told otherwise.
+- Else commands act as whoever ran `dits init`.
+
+Agent identities are in `.dits/agents/`. Keep `.dits` out of git: it holds private keys. `dits init` sees to that.
+
 ---
 
 ## dits init
@@ -174,10 +184,14 @@ A main text shown as an argument, such as the summary of `checkpoint`, can also 
 ### dits work lease
 
 ```
-dits work lease <id>
+dits work lease <id> [--offline]
 ```
 
 Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased.
+
+If the project has a server, this command syncs, and the server decides who gets the lease: of several that ask at once, one succeeds. If the server cannot be reached, the command fails. `--offline` leases anyway, but someone else may then do the same work; after a sync, one of the leases wins.
+
+`lease`, `lease-renew`, `lease-release`, `start`, `checkpoint`, `complete`, `fail` and `close` also sync afterwards, so that others know who has the work. If that fails, the change stands and the command says so. Other changes need `dits sync`.
 
 An attempt still running when its lease ends was interrupted. The item is ready again, and shows in the inbox of whoever was working on it:
 - If they lease it, the same attempt goes on, without another `start`.

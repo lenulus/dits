@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // Client handles HTTP communication with the sync server.
@@ -57,7 +58,7 @@ func (c *Client) Do(ctx context.Context, method, path, contentType string, body 
 		return nil, fmt.Errorf("the server rejected the access token; replace it with 'dits remote set-token'")
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, msg)
+	return nil, &StatusError{resp.StatusCode, strings.TrimSpace(string(msg))}
 }
 
 // Sync sends a sync request to the server and returns the response.

@@ -55,7 +55,7 @@ func TestWorkLoop(t *testing.T) {
 	id := created.WorkItem.ID
 
 	// Lease.
-	leased, err := w.Lease(ctx, id)
+	leased, err := w.Lease(ctx, id, false)
 	if err != nil {
 		t.Fatalf("Lease: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestWorkLoop(t *testing.T) {
 	}
 
 	// Lease conflict — second lease against the same item must error.
-	if _, err := w.Lease(ctx, id); err == nil {
+	if _, err := w.Lease(ctx, id, false); err == nil {
 		t.Fatalf("expected error on double-lease, got nil")
 	}
 
@@ -114,7 +114,7 @@ func TestWorkLoop(t *testing.T) {
 	}
 
 	// Re-lease must now succeed (nothing holding it).
-	if _, err := w.Lease(ctx, id); err != nil {
+	if _, err := w.Lease(ctx, id, false); err != nil {
 		t.Fatalf("re-Lease after release: %v", err)
 	}
 
@@ -283,7 +283,7 @@ func TestLeaseRenew(t *testing.T) {
 	res, err := w.LeaseRenew(ctx, id, 0)
 	wantErr(res, err, "no active lease")
 
-	leased, err := w.Lease(ctx, id)
+	leased, err := w.Lease(ctx, id, false)
 	if err != nil {
 		t.Fatalf("lease: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestLeaseRenew(t *testing.T) {
 	if _, err := w.LeaseRelease(ctx, id, ""); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	if _, err := w.Lease(ctx, id); err != nil {
+	if _, err := w.Lease(ctx, id, false); err != nil {
 		t.Fatalf("re-lease: %v", err)
 	}
 	if _, err := w.LeaseRenew(ctx, id, 2400); err != nil {
@@ -368,7 +368,7 @@ func TestLeaseRenew_Expired(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	id := created.WorkItem.ID
-	if _, err := w.Lease(ctx, id); err != nil {
+	if _, err := w.Lease(ctx, id, false); err != nil {
 		t.Fatalf("lease: %v", err)
 	}
 	if _, err := w.Start(ctx, id); err != nil {
@@ -378,7 +378,7 @@ func TestLeaseRenew_Expired(t *testing.T) {
 	if _, err := w.LeaseRenew(ctx, id, 60); err == nil || !strings.Contains(err.Error(), "no active lease") {
 		t.Fatalf("expected expired-lease error, got %v", err)
 	}
-	if _, err := w.Lease(ctx, id); err != nil {
+	if _, err := w.Lease(ctx, id, false); err != nil {
 		t.Fatalf("re-lease: %v", err)
 	}
 	if _, err := w.LeaseRenew(ctx, id, 60); err != nil {
@@ -450,7 +450,7 @@ func TestPlanHandoffReviewDecisions(t *testing.T) {
 	// Reviews decide whether completed work stands.
 	finish := func() {
 		t.Helper()
-		if _, err := w.Lease(ctx, id); err != nil {
+		if _, err := w.Lease(ctx, id, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.Start(ctx, id); err != nil {
@@ -589,7 +589,7 @@ func TestCheckpointRenewsLease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Lease(ctx, res.WorkItem.ID); err != nil {
+		if _, err := w.Lease(ctx, res.WorkItem.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.Start(ctx, res.WorkItem.ID); err != nil {
@@ -665,7 +665,7 @@ func TestRequiredReviews(t *testing.T) {
 	}
 	finish := func() {
 		t.Helper()
-		do(w.Lease(ctx, id))
+		do(w.Lease(ctx, id, false))
 		do(w.Start(ctx, id))
 		do(w.Complete(ctx, id, ""))
 		do(w.LeaseRelease(ctx, id, ""))
@@ -754,7 +754,7 @@ func TestTakingOverInterruptedWork(t *testing.T) {
 	id := res.WorkItem.ID
 	start := func() *domain.WorkItem {
 		t.Helper()
-		if _, err := w.Lease(ctx, id); err != nil {
+		if _, err := w.Lease(ctx, id, false); err != nil {
 			t.Fatal(err)
 		}
 		s, err := w.Start(ctx, id)

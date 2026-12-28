@@ -68,7 +68,13 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 
 	// 0c. Advisory protocol validation on pushed events (log, don't reject).
 	if len(req.Events) > 0 {
-		e.advisoryProtocolValidation(ctx, req.Events)
+		var fresh []domain.Event
+		for _, evt := range req.Events { // clients also send back what they got
+			if known, err := e.db.GetEvent(ctx, evt.ID); err == nil && known == nil {
+				fresh = append(fresh, evt)
+			}
+		}
+		e.advisoryProtocolValidation(ctx, fresh)
 	}
 
 	// 1. Ingest client events.

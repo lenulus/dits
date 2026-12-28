@@ -467,6 +467,22 @@ Events use `INSERT OR IGNORE` on primary key (event ID). Duplicate events from r
 
 ---
 
+### 8.6 Claims
+
+```
+POST /api/v1/claim
+```
+
+Asks the server for a lease. The request has `project_key`, `node_id`, `actor_id`, `public_key`, `actor_names` as in a sync, and `events`: a `work.leased` event, which a `work.execution_abandoned` event may precede. They must follow each other, and the first one's parents must be exactly the server's heads for the work item.
+
+| Status | Meaning |
+|--------|---------|
+| 200 | Granted: the server has stored the events, and the client stores them too |
+| 409 | The client does not know the item's latest changes; it syncs and tries again |
+| 403 | Refused: the item is leased, or the events are not acceptable |
+
+A refused claim stores no events. The parents' condition makes a granted lease follow everything the server knew, so no earlier lease can win over it. One made without the server still can.
+
 ## 9. Artifacts
 
 ### 9.1 Principles

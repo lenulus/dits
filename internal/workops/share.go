@@ -1,0 +1,111 @@
+package workops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/lenulus/pf/internal/domain"
+	dsync "github.com/lenulus/pf/internal/sync"
+)
+
+// How long a command waits for the server when it was not asked to sync.
+const shareTimeout = 30 * time.Second
+
+type sharingKey struct{}
+
+// shared runs f and, if the project has a server, syncs afterwards. It is for
+// changes to who works on what: until others get those, they may take the work.
+// The change stands even if the sync fails.
+func shared[T any](w *WorkOps, ctx context.Context, f func(context.Context) (T, error)) (T, error) {
+	if ctx.Value(sharingKey{}) != nil || w.Proj.Config.ServerURL == "" {
+		return f(ctx)
+	}
+	res, err := f(context.WithValue(ctx, sharingKey{}, true))
+	if err != nil {
+		return res, err
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, shareTimeout)
+	defer cancel()
+	if err := w.syncQuietly(syncCtx); err != nil {
+		w.notify("Done here, but others do not see it yet: %v. Run dits sync when the server can be reached.", err)
+	}
+	return res, nil
+}
+
+// syncQuietly syncs, and reports only what changes the meaning of an ID.
+func (w *WorkOps) syncQuietly(ctx context.Context) error {
+	res, err := w.Sync(ctx, "")
+	if res != nil {
+		for _, c := range res.Renumbered {
+			w.notify("%s is now %s: %s", c.Old, c.New, c.Title)
+		}
+	}
+	return err
+}
+
+// notify tells the user something that is not part of the result.
+func (w *WorkOps) notify(format string, args ...any) {
+	if w.OnNotice != nil {
+		w.OnNotice(fmt.Sprintf(format, args...))
+	}
+}
+
+// claim gets a lease from the server, so that nobody else can have it, and then
+// records it here.
+func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, shareTimeout)
+	defer cancel()
+	unreachable := func(err error) error {
+		return fmt.Errorf("the server did not grant the lease: %w. To work without it, use --offline: someone else may then do the same work", err)
+	}
+	token, err := w.Proj.RemoteToken(w.Proj.Config.ServerURL)
+	if err != nil {
+		return nil, err
+	}
+	client := dsync.NewClient(w.Proj.Config.ServerURL).WithToken(token)
+
+	// Others may change the item between the sync and the claim.
+	for range 5 {
+		if err := w.syncQuietly(ctx); err != nil {
+			return nil, unreachable(err)
+		}
+		res, events, err := w.newLease(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for i := range events {
+			if err := w.SignEvent(&events[i]); err != nil {
+				return nil, err
+			}
+		}
+		names, err := w.Proj.DB.GetActorNames(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := &dsync.ClaimRequest{ProjectKey: w.Proj.Config.ProjectKey, NodeID: w.Proj.Config.NodeID, Names: names, Events: events}
+		if w.Proj.Identity != nil {
+			req.ActorID, req.PublicKey = w.Proj.Identity.ActorID, w.Proj.Identity.PublicKey
+		}
+		switch err := client.Claim(ctx, req); {
+		case errors.Is(err, dsync.ErrClaimStale):
+			continue
+		case errors.Is(err, dsync.ErrClaimUnsupported):
+			w.notify("This server is too old to grant leases, so someone else may lease the same item at the same time.")
+			return shared(w, ctx, func(ctx context.Context) (*LeaseResult, error) { return w.leaseHere(ctx, id) })
+		case errors.As(err, new(*dsync.StatusError)):
+			return nil, fmt.Errorf("the server refused the lease: %w", err)
+		case err != nil:
+			return nil, unreachable(err)
+		}
+		res.WorkItem, err = locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+			if err := dsync.NewEngine(w.Proj.DB).Ingest(ctx, events); err != nil {
+				return nil, fmt.Errorf("the server granted the lease, but it could not be stored here (dits sync gets it): %w", err)
+			}
+			return w.Proj.DB.GetWorkItem(ctx, id)
+		})
+		return res, err
+	}
+	return nil, errors.New("others keep changing this item; try again, or choose another")
+}

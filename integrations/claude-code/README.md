@@ -49,6 +49,10 @@ the DITS-tracked repository you want Claude to work in.
 }
 ```
 
+If several agents work in the same directory, give each server `"--as", "<name>"`,
+or set `DITS_AGENT`. Otherwise they act as one, and leases do not keep them
+apart. In git worktrees this happens by itself.
+
 ### 3. Copy or symlink the skills and agents
 
 ```sh
@@ -66,6 +70,8 @@ You can also keep them repo-local in `.claude/skills` and
 works against a local repo. There is no "remote mode." Syncing against a
 `dits-server` remote is an explicit action via the `dits_sync` tool, which
 shares the `internal/workops.Sync` code path with `dits sync` on the CLI.
+The exception is work ownership: leasing asks the server, and leasing,
+starting, checkpointing, finishing and releasing work sync by themselves.
 
 ## Logging and debugging
 

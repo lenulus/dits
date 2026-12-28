@@ -14,7 +14,7 @@ import (
 var workLeaseCmd = &cobra.Command{
 	Use:        "lease <id>",
 	Short:      "Claim an item so nobody else works on it, until the lease expires",
-	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.",
+	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.\n\nIf the project has a server, the server grants the lease, so nobody else can have it. This command, and those that start, checkpoint, finish or release work, sync by themselves.",
 	SuggestFor: []string{"claim", "take", "acquire", "pick"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -28,7 +28,8 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		res, err := w.Lease(ctx, wi.ID)
+		offline, _ := cmd.Flags().GetBool("offline")
+		res, err := w.Lease(ctx, wi.ID, offline)
 		if err != nil {
 			return err
 		}
@@ -36,8 +37,8 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s",
-			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(wi, who))
+		return report(cmd, res.WorkItem, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s",
+			workItemDisplayID(res.WorkItem), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(res.Before, who))
 	},
 }
 
@@ -520,6 +521,7 @@ var workDiscardCmd = &cobra.Command{
 }
 
 func init() {
+	workLeaseCmd.Flags().Bool("offline", false, "Lease without asking the server; someone else may do the same")
 	workCmd.AddCommand(workLeaseCmd)
 	workCmd.AddCommand(workLeaseRenewCmd)
 	workCmd.AddCommand(workLeaseReleaseCmd)

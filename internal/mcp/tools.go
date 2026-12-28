@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/lenulus/pf/internal/domain"
@@ -200,8 +201,14 @@ func withOps(cfg Config, h handler) server.ToolHandlerFunc {
 			)
 		}
 
+		var notices []string
+		w.OnNotice = func(msg string) { notices = append(notices, "Note: "+msg) }
+
 		start := time.Now()
 		res, hErr := h(ctx, w, req)
+		if res != nil && len(notices) > 0 {
+			res.Content = append(res.Content, mcp.NewTextContent(strings.Join(notices, "\n")))
+		}
 		dur := time.Since(start)
 
 		switch {
@@ -450,12 +457,13 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_lease",
 		mcp.WithDescription("Claim a work item of any kind, so nobody else works on it, until LeaseExpiresAt. Do this before working on it. If an attempt of yours was interrupted, it goes on: do not start again."),
 		mcp.WithString("id", mcp.Required()),
+		mcp.WithBoolean("offline", mcp.Description("Lease without asking the server, if it cannot be reached; someone else may then do the same work")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		res, err := w.Lease(ctx, id)
+		res, err := w.Lease(ctx, id, req.GetBool("offline", false))
 		if err != nil {
 			return errResult(err)
 		}

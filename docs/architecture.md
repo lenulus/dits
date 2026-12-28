@@ -133,7 +133,7 @@ Operational coordination state (lease ownership, active attempts, blocked flags)
 
 ### Operational Lineage
 
-When two actors diverge offline and both lease/execute against the same work item, the merged DAG after sync contains both branches. The reducer deterministically selects one lease lineage as authoritative (via causal ordering tiebreaks). Attempts on the losing lineage are preserved in history but marked as non-authoritative — they don't drive live coordination state (`LeaseHolder`, `CurrentAttempt`). Attempt numbers are derived from authoritative ordering during materialization.
+If a project has a server, `Lease` asks it for the lease (`POST /api/v1/claim`), so that only one actor gets it. When two actors diverge offline and both lease/execute against the same work item, the merged DAG after sync contains both branches. The reducer deterministically selects one lease lineage as authoritative (via causal ordering tiebreaks). Attempts on the losing lineage are preserved in history but marked as non-authoritative — they don't drive live coordination state (`LeaseHolder`, `CurrentAttempt`). Attempt numbers are derived from authoritative ordering during materialization.
 
 ### Eval vs Review
 
