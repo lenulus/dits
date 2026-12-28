@@ -213,10 +213,10 @@ func TestShowKeepsToTheItemMeant(t *testing.T) {
 func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
 	t.Parallel()
 	stop := make(chan struct{})
-	slow := false
+	var slow atomic.Bool
 	ts := newServer(t, func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if slow {
+			if slow.Load() {
 				<-stop
 				return
 			}
@@ -224,7 +224,7 @@ func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
 		})
 	})
 	p := joined(t, ts.URL)
-	slow = true
+	slow.Store(true)
 	defer close(stop)
 	start := time.Now()
 	// Without the server, nobody knows whether there is new work: not 4.
