@@ -605,4 +605,5 @@ func init() {
 
 	workCommentCmd.Flags().StringP("body", "b", "", "Comment body (required)")
 	workCommentCmd.MarkFlagRequired("body")
+	takesText(workCommentCmd, "body")
 }
