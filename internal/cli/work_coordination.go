@@ -114,7 +114,7 @@ var workStartCmd = &cobra.Command{
 var workCompleteCmd = &cobra.Command{
 	Use:        "complete <id>",
 	Short:      "End your attempt as done; the item then awaits review or closing",
-	Long:       "End your attempt as done. The item leaves the ready queue but stays open until it is closed.",
+	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed: close it if the result needs no one else's approval. There is no need to release the lease, which expires by itself.",
 	SuggestFor: []string{"done", "finish"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

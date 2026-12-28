@@ -14,7 +14,8 @@ import (
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sync with remote server",
+	Short: "Send your changes to the server and get everyone else's",
+	Long:  "Send your changes to the server and get everyone else's. Until you sync, others do not see what you did.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		serverURL, _ := cmd.Flags().GetString("server")
 
@@ -34,13 +35,25 @@ var syncCmd = &cobra.Command{
 			return err
 		}
 
+		q, err := w.Queue(context.Background())
+		if err != nil {
+			return err
+		}
+		received := []string{}
+		for _, id := range res.Received {
+			if wi := q.Item(id); wi != nil {
+				received = append(received, itemRef(wi))
+			}
+		}
+		waiting := len(q.Asks(w.ActorID()))
+
 		if jsonOutput(cmd) {
 			renumbered := []map[string]any{}
 			for _, c := range res.Renumbered {
 				renumbered = append(renumbered, map[string]any{"old": c.Old, "new": c.New, "title": c.Title})
 			}
 			return printJSON(map[string]any{
-				"pushed": res.Pushed, "pulled": res.Pulled, "new_shared_ids": res.NewSharedIDs, "renumbered": renumbered,
+				"pushed": res.Pushed, "pulled": res.Pulled, "new_shared_ids": res.NewSharedIDs, "received": received, "waiting_on_you": waiting, "renumbered": renumbered,
 				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded,
 			})
 		}
@@ -58,7 +71,18 @@ var syncCmd = &cobra.Command{
 		if res.BlobsDownloaded > 0 {
 			fmt.Printf("  Downloaded %d blobs\n", res.BlobsDownloaded)
 		}
+		const most = 20
+		for i, ref := range received {
+			if i == most {
+				fmt.Printf("  and %d more\n", len(received)-most)
+				break
+			}
+			fmt.Printf("  Changed: %s\n", ref)
+		}
 		fmt.Println("Sync complete.")
+		if waiting > 0 {
+			fmt.Printf("Waiting on you: %d (see: dits work inbox)\n", waiting)
+		}
 		return nil
 	},
 }

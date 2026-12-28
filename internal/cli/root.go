@@ -95,6 +95,7 @@ func Execute() {
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
 	rootCmd.SetFlagErrorFunc(flagError)
+	rootCmd.SetHelpFunc(helpOrUnknown(rootCmd.HelpFunc()))
 	setUpErrors(rootCmd)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, errorText(err))
