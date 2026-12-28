@@ -575,7 +575,7 @@ SQLite database (configurable path). Blob store (configurable directory).
 
 ### 12.3 Schema
 
-Ten incremental migrations:
+Eleven incremental migrations:
 
 | # | Tables |
 |---|--------|
@@ -589,6 +589,7 @@ Ten incremental migrations:
 | 008 | work_item_evals |
 | 009 | work_item_outcomes |
 | 010 | actor_names |
+| 011 | (an index on work_item_comments) |
 
 ---
 

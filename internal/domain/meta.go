@@ -116,29 +116,35 @@ func (m *MetaConfig) HasStatus(status string) bool {
 	return false
 }
 
-// OpenStatuses returns the deduplicated set of status slugs whose
-// category is "open" across all workflows. This is the canonical input
-// to IsReady when determining whether a work item is actionable, used
-// by the v2 list endpoint and the dits_work_list MCP tool.
-func (m *MetaConfig) OpenStatuses() []string {
+// IsOpen reports whether an item's status means that work can start. What a
+// status means depends on the workflow of the item's kind. One which that
+// workflow does not have, from before a change to it, counts as open if any
+// workflow has it as open. Without any open status, everything is open.
+func (m *MetaConfig) IsOpen(wi *WorkItem) bool {
 	if m == nil {
-		return nil
+		return true
 	}
-	seen := make(map[string]struct{})
-	var out []string
-	for _, w := range m.Workflows {
-		for _, s := range w.Statuses {
-			if s.Category != "open" {
-				continue
-			}
-			if _, ok := seen[s.Slug]; ok {
-				continue
-			}
-			seen[s.Slug] = struct{}{}
-			out = append(out, s.Slug)
+	own := ""
+	for _, k := range m.WorkKinds {
+		if k.Slug == wi.Kind {
+			own = k.WorkflowSlug
 		}
 	}
-	return out
+	anyOpen, elsewhere := false, false
+	for _, w := range m.Workflows {
+		for _, s := range w.Statuses {
+			open := s.Category == "open"
+			anyOpen = anyOpen || open
+			if s.Slug != wi.Status {
+				continue
+			}
+			if own != "" && w.Slug == own {
+				return open
+			}
+			elsewhere = elsewhere || open
+		}
+	}
+	return elsewhere || !anyOpen
 }
 
 func (m *MetaConfig) HasWorkKind(slug string) bool {

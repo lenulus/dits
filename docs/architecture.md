@@ -254,7 +254,7 @@ The overlay layer provides local-only data that never touches the sync protocol:
 
 ## SQLite Schema
 
-Ten migrations build the schema incrementally:
+Eleven migrations build the schema incrementally:
 
 | Migration | Tables |
 |-----------|--------|
@@ -268,6 +268,7 @@ Ten migrations build the schema incrementally:
 | 008_evals | work_item_evals |
 | 009_outcomes | work_item_outcomes |
 | 010_actor_names | actor_names |
+| 011_comments_index | (an index) |
 
 All tables use `CREATE TABLE IF NOT EXISTS` for idempotent migration.
 

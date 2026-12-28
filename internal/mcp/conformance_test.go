@@ -154,7 +154,6 @@ func TestReadyFilterConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMeta: %v", err)
 	}
-	openStatuses := meta.OpenStatuses()
 	allItems, err := w.ListWorkItems(ctx, store.WorkItemFilter{}, false)
 	if err != nil {
 		t.Fatalf("ListWorkItems: %v", err)
@@ -162,7 +161,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	expected := map[string]bool{}
 	for i := range allItems {
 		wi := allItems[i]
-		if domain.IsReady(&wi, openStatuses) {
+		if domain.IsReady(&wi, nil) && meta.IsOpen(&wi) {
 			expected[string(wi.ID)] = true
 		}
 	}

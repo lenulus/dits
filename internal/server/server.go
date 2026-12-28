@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,26 +333,8 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ready=true is the canonical "actionable now" filter. We deliberately
-	// load the unfiltered set and apply domain.Queue in Go rather than
-	// pushing the predicate into SQL. Two reasons:
-	//
-	//  1. Correctness. domain.IsReady also rejects items with a running
-	//     authoritative attempt, which lives in the reduced Attempts slice
-	//     and has no column on work_items, so SQL can't express it. Any
-	//     SQL-only "ready" filter is a strict subset and will return items
-	//     IsReady would reject.
-	//
-	//  2. Single source of truth. The dits_work_list MCP tool also routes
-	//     through domain.Queue; both handlers are guarded by a
-	//     conformance test (TestReadyFilterConformance) that checks they
-	//     return the same set for the same state. Drift here is the kind
-	//     of bug that's expensive to find without that test.
-	//
-	// If profiling ever shows this is hot — it isn't today; the dataset is
-	// per-project and small — the optimization is to push status/lease
-	// filters into SQL as a pre-filter and still apply IsReady in Go as a
-	// post-filter. Do not replace the Go pass with SQL alone.
+	// domain.Queue decides what is ready, here as for the CLI and MCP tools. It
+	// needs every item, and knows things that SQL cannot tell.
 	readyFilter := q.Get("ready") == "true"
 
 	limit, offset := filter.Limit, filter.Offset
@@ -370,10 +353,13 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 			s.jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		all, err := s.db.ListWorkItems(r.Context(), store.WorkItemFilter{})
-		if err != nil {
-			s.jsonError(w, fmt.Sprintf("listing work items: %v", err), http.StatusInternalServerError)
-			return
+		all := items
+		if !reflect.DeepEqual(filter, store.WorkItemFilter{}) {
+			all, err = s.db.ListWorkItems(r.Context(), store.WorkItemFilter{})
+			if err != nil {
+				s.jsonError(w, fmt.Sprintf("listing work items: %v", err), http.StatusInternalServerError)
+				return
+			}
 		}
 		items = domain.NewQueue(all, meta).Ready(items)
 		items = items[min(max(offset, 0), len(items)):]

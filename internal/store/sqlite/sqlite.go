@@ -60,6 +60,7 @@ func (s *Store) migrate() error {
 		"migrations/008_evals.sql",
 		"migrations/009_outcomes.sql",
 		"migrations/010_actor_names.sql",
+		"migrations/011_comments_index.sql",
 	}
 	for _, m := range migrations {
 		data, err := migrationsFS.ReadFile(m)
@@ -284,53 +285,64 @@ func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
 }
 
 func (s *Store) GetEvent(ctx context.Context, id domain.EventID) (*domain.Event, error) {
-	row := s.q.QueryRowContext(ctx,
-		`SELECT id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature FROM events WHERE id = ?`, id)
-
-	e, err := scanEvent(row)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
+	events, err := s.events(ctx, `SELECT `+eventColumns+` FROM events WHERE id = ?`, string(id))
+	if err != nil || len(events) == 0 {
 		return nil, err
 	}
-
-	parents, err := s.getParents(ctx, e.ID)
-	if err != nil {
-		return nil, err
-	}
-	e.ParentEventIDs = parents
-	return e, nil
+	return &events[0], nil
 }
 
 func (s *Store) GetEventsForWorkItem(ctx context.Context, workItemID domain.WorkItemID) ([]domain.Event, error) {
-	rows, err := s.q.QueryContext(ctx,
-		`SELECT id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature
-		 FROM events WHERE work_item_id = ? ORDER BY timestamp`, workItemID)
+	return s.events(ctx, `SELECT `+eventColumns+` FROM events WHERE work_item_id = ? ORDER BY timestamp`, string(workItemID))
+}
+
+const eventColumns = `id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature`
+
+// events runs a query for eventColumns, and loads the parents of each event.
+func (s *Store) events(ctx context.Context, query string, args ...any) ([]domain.Event, error) {
+	rows, err := s.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var events []domain.Event
+	var ids []domain.EventID
+	at := map[domain.EventID]int{}
 	for rows.Next() {
-		e, err := scanEventRows(rows)
+		e, err := scanEvent(rows)
 		if err != nil {
 			return nil, err
 		}
-		parents, err := s.getParents(ctx, e.ID)
-		if err != nil {
-			return nil, err
-		}
-		e.ParentEventIDs = parents
+		at[e.ID] = len(events)
+		ids = append(ids, e.ID)
 		events = append(events, *e)
 	}
-	return events, rows.Err()
+	if err := rows.Err(); err != nil || len(events) == 0 {
+		return nil, err
+	}
+	rows.Close()
+
+	// Signatures cover the parents in this order.
+	parents, err := s.q.QueryContext(ctx, `SELECT event_id, parent_id FROM event_parents
+		WHERE event_id IN (SELECT value FROM json_each(?)) ORDER BY event_id, parent_id`, jsonList(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer parents.Close()
+	for parents.Next() {
+		var id, parent domain.EventID
+		if err := parents.Scan(&id, &parent); err != nil {
+			return nil, err
+		}
+		e := &events[at[id]]
+		e.ParentEventIDs = append(e.ParentEventIDs, parent)
+	}
+	return events, parents.Err()
 }
 
 func (s *Store) GetHeads(ctx context.Context, workItemID domain.WorkItemID) ([]domain.EventID, error) {
 	rows, err := s.q.QueryContext(ctx,
-		`SELECT event_id FROM dag_heads WHERE work_item_id = ?`, workItemID)
+		`SELECT event_id FROM dag_heads WHERE work_item_id = ? ORDER BY event_id`, workItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -363,25 +375,6 @@ func (s *Store) GetAllHeads(ctx context.Context) ([]domain.EventID, error) {
 		heads = append(heads, domain.EventID(id))
 	}
 	return heads, rows.Err()
-}
-
-func (s *Store) getParents(ctx context.Context, eventID domain.EventID) ([]domain.EventID, error) {
-	rows, err := s.q.QueryContext(ctx,
-		`SELECT parent_id FROM event_parents WHERE event_id = ?`, eventID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var parents []domain.EventID
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		parents = append(parents, domain.EventID(id))
-	}
-	return parents, rows.Err()
 }
 
 // --- WorkItemStore ---
@@ -656,32 +649,57 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 	return tx.Commit()
 }
 
+const workItemColumns = `id, shared_id, kind, title, body, status, priority,
+	lease_holder, lease_expires_at, lease_id, lease_generation, current_attempt, blocked, blocked_reason,
+	retained_outcome_ref, completed_attempt, failed_attempt, plans, handoffs, reviews,
+	created_by, created_at, updated_at, closed_at, event_count`
+
 func (s *Store) GetWorkItem(ctx context.Context, id domain.WorkItemID) (*domain.WorkItem, error) {
-	row := s.q.QueryRowContext(ctx,
-		`SELECT id, shared_id, kind, title, body, status, priority,
-		  lease_holder, lease_expires_at, lease_id, lease_generation,
-		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, completed_attempt, failed_attempt, plans, handoffs, reviews, created_by, created_at, updated_at, closed_at, event_count
-		 FROM work_items WHERE id = ?`, id)
-	return s.scanWorkItem(ctx, row)
+	return s.oneWorkItem(ctx, "id = ?", string(id))
 }
 
 func (s *Store) GetWorkItemBySharedID(ctx context.Context, id domain.SharedID) (*domain.WorkItem, error) {
-	row := s.q.QueryRowContext(ctx,
-		`SELECT id, shared_id, kind, title, body, status, priority,
-		  lease_holder, lease_expires_at, lease_id, lease_generation,
-		  current_attempt, blocked, blocked_reason,
-		  retained_outcome_ref, completed_attempt, failed_attempt, plans, handoffs, reviews, created_by, created_at, updated_at, closed_at, event_count
-		 FROM work_items WHERE shared_id = ?`, id)
-	return s.scanWorkItem(ctx, row)
+	return s.oneWorkItem(ctx, "shared_id = ?", string(id))
+}
+
+func (s *Store) oneWorkItem(ctx context.Context, condition string, arg any) (*domain.WorkItem, error) {
+	items, err := s.workItems(ctx, `SELECT `+workItemColumns+` FROM work_items WHERE `+condition, arg)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return &items[0], nil
+}
+
+// workItems runs a query for workItemColumns, and loads the rest of each item.
+func (s *Store) workItems(ctx context.Context, query string, args ...any) ([]domain.WorkItem, error) {
+	rows, err := s.q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []domain.WorkItem
+	for rows.Next() {
+		wi, err := scanWorkItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *wi)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	all := make([]*domain.WorkItem, len(items))
+	for i := range items {
+		all[i] = &items[i]
+		clearExpiredLease(all[i])
+	}
+	return items, s.loadCollections(ctx, all)
 }
 
 func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) ([]domain.WorkItem, error) {
-	query := `SELECT w.id, w.shared_id, w.kind, w.title, w.body, w.status, w.priority,
-	  w.lease_holder, w.lease_expires_at, w.lease_id, w.lease_generation,
-	  w.current_attempt, w.blocked, w.blocked_reason,
-	  w.retained_outcome_ref, w.completed_attempt, w.failed_attempt, w.plans, w.handoffs, w.reviews, w.created_by, w.created_at, w.updated_at, w.closed_at, w.event_count
-	  FROM work_items w`
+	query := `SELECT ` + workItemColumns + ` FROM work_items w`
 	var conditions []string
 	var args []any
 
@@ -702,18 +720,16 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 		args = append(args, filter.Kind)
 	}
 	if filter.Label != "" {
-		query += " JOIN work_item_labels wl ON w.id = wl.work_item_id"
-		conditions = append(conditions, "wl.label_slug = ?")
+		conditions = append(conditions, "w.id IN (SELECT work_item_id FROM work_item_labels WHERE label_slug = ?)")
 		args = append(args, filter.Label)
 	}
 	if filter.Assignee != "" {
-		query += " JOIN work_item_assignees wa ON w.id = wa.work_item_id"
-		conditions = append(conditions, "wa.actor_id = ?")
+		conditions = append(conditions, "w.id IN (SELECT work_item_id FROM work_item_assignees WHERE actor_id = ?)")
 		args = append(args, filter.Assignee)
 	}
 	if filter.ClaimedBy != "" {
-		conditions = append(conditions, "w.lease_holder = ?")
-		args = append(args, string(filter.ClaimedBy))
+		conditions = append(conditions, "w.lease_holder = ? AND (w.lease_expires_at IS NULL OR w.lease_expires_at >= ?)") // an expired lease holds nothing
+		args = append(args, string(filter.ClaimedBy), timeText(time.Now()))
 	}
 	if filter.Ready != nil && *filter.Ready {
 		conditions = append(conditions, "(w.lease_holder IS NULL OR w.lease_expires_at < ?)")
@@ -741,21 +757,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 		query += fmt.Sprintf(" OFFSET %d", filter.Offset)
 	}
 
-	rows, err := s.q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var items []domain.WorkItem
-	for rows.Next() {
-		wi, err := s.scanWorkItemRows(ctx, rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, *wi)
-	}
-	return items, rows.Err()
+	return s.workItems(ctx, query, args...)
 }
 
 func (s *Store) AllocateSharedID(ctx context.Context, workItemID domain.WorkItemID, projectKey string) (domain.SharedID, error) {
@@ -1031,11 +1033,7 @@ func scanEvent(row scanner) (*domain.Event, error) {
 	return &e, nil
 }
 
-func scanEventRows(rows *sql.Rows) (*domain.Event, error) {
-	return scanEvent(rows)
-}
-
-func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkItem, error) {
+func scanWorkItem(row scanner) (*domain.WorkItem, error) {
 	wi := &domain.WorkItem{}
 	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt, failedAttempt, plans, handoffs, reviews sql.NullString
 	var createdAt, updatedAt string
@@ -1046,9 +1044,6 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 		&currentAttempt, &blocked, &wi.BlockedReason,
 		&retainedOutcomeRef, &completedAttempt, &failedAttempt, &plans, &handoffs, &reviews, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
 		return nil, err
 	}
 
@@ -1094,78 +1089,9 @@ func (s *Store) scanWorkItem(ctx context.Context, row *sql.Row) (*domain.WorkIte
 		return nil, err
 	}
 
-	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
-		return nil, err
-	}
-	clearExpiredLease(wi)
 	return wi, nil
 }
 
-func (s *Store) scanWorkItemRows(ctx context.Context, rows *sql.Rows) (*domain.WorkItem, error) {
-	wi := &domain.WorkItem{}
-	var sharedID, closedAt, leaseHolder, leaseExpiresAt, leaseIDStr, currentAttempt, retainedOutcomeRef, completedAttempt, failedAttempt, plans, handoffs, reviews sql.NullString
-	var createdAt, updatedAt string
-	var blocked int
-
-	err := rows.Scan(&wi.ID, &sharedID, &wi.Kind, &wi.Title, &wi.Body, &wi.Status, &wi.Priority,
-		&leaseHolder, &leaseExpiresAt, &leaseIDStr, &wi.LeaseGeneration,
-		&currentAttempt, &blocked, &wi.BlockedReason,
-		&retainedOutcomeRef, &completedAttempt, &failedAttempt, &plans, &handoffs, &reviews, &wi.CreatedBy, &createdAt, &updatedAt, &closedAt, &wi.EventCount)
-	if err != nil {
-		return nil, err
-	}
-
-	if sharedID.Valid {
-		wi.SharedID = domain.SharedID(sharedID.String)
-	}
-	wi.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-	wi.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
-	if closedAt.Valid {
-		t, _ := time.Parse(time.RFC3339Nano, closedAt.String)
-		wi.ClosedAt = &t
-	}
-	if leaseHolder.Valid {
-		a := domain.ActorID(leaseHolder.String)
-		wi.LeaseHolder = &a
-	}
-	if leaseExpiresAt.Valid {
-		t, _ := time.Parse(time.RFC3339Nano, leaseExpiresAt.String)
-		wi.LeaseExpiresAt = &t
-	}
-	if leaseIDStr.Valid {
-		lid := domain.LeaseID(leaseIDStr.String)
-		wi.LeaseID = &lid
-	}
-	if currentAttempt.Valid {
-		a := domain.AttemptID(currentAttempt.String)
-		wi.CurrentAttempt = &a
-	}
-	wi.Blocked = blocked != 0
-	if retainedOutcomeRef.Valid {
-		s := retainedOutcomeRef.String
-		wi.RetainedOutcomeRef = &s
-	}
-	if completedAttempt.Valid {
-		a := domain.AttemptID(completedAttempt.String)
-		wi.CompletedAttempt = &a
-	}
-	if failedAttempt.Valid {
-		a := domain.AttemptID(failedAttempt.String)
-		wi.FailedAttempt = &a
-	}
-	if err := scanJSONColumns(wi, plans, handoffs, reviews); err != nil {
-		return nil, err
-	}
-
-	if err := s.loadWorkItemCollections(ctx, wi); err != nil {
-		return nil, err
-	}
-	clearExpiredLease(wi)
-	return wi, nil
-}
-
-// clearExpiredLease clears lease fields if the lease has expired (wall-clock).
-// This is a query-time concern — the materialized state in the DB is not modified.
 // jsonColumn encodes a collection for a JSON column, or NULL if it is empty.
 func jsonColumn[T any](items []T) any {
 	if len(items) == 0 {
@@ -1191,282 +1117,13 @@ func scanJSONColumns(wi *domain.WorkItem, plans, handoffs, reviews sql.NullStrin
 	return nil
 }
 
+// clearExpiredLease clears lease fields if the lease has expired (wall-clock).
+// This is a query-time concern — the materialized state in the DB is not modified.
 func clearExpiredLease(wi *domain.WorkItem) {
 	if wi.LeaseExpiresAt != nil && wi.LeaseExpiresAt.Before(time.Now().UTC()) {
 		wi.LeaseHolder = nil
 		wi.LeaseExpiresAt = nil
 	}
-}
-
-func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem) error {
-	// Labels
-	rows, err := s.q.QueryContext(ctx, `SELECT label_slug FROM work_item_labels WHERE work_item_id = ?`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	wi.Labels = []string{}
-	for rows.Next() {
-		var l string
-		if err := rows.Scan(&l); err != nil {
-			return err
-		}
-		wi.Labels = append(wi.Labels, l)
-	}
-
-	// Assignees
-	rows2, err := s.q.QueryContext(ctx, `SELECT actor_id FROM work_item_assignees WHERE work_item_id = ?`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows2.Close()
-	wi.Assignees = []domain.ActorID{}
-	for rows2.Next() {
-		var a string
-		if err := rows2.Scan(&a); err != nil {
-			return err
-		}
-		wi.Assignees = append(wi.Assignees, domain.ActorID(a))
-	}
-
-	// Comments
-	rows3, err := s.q.QueryContext(ctx,
-		`SELECT event_id, actor_id, body, produced_by, timestamp FROM work_item_comments WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows3.Close()
-	wi.Comments = []domain.Comment{}
-	for rows3.Next() {
-		var c domain.Comment
-		var ts string
-		var producedBy sql.NullString
-		if err := rows3.Scan(&c.EventID, &c.ActorID, &c.Body, &producedBy, &ts); err != nil {
-			return err
-		}
-		c.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				c.ProducedBy = &pb
-			}
-		}
-		wi.Comments = append(wi.Comments, c)
-	}
-
-	// Artifacts
-	rows4, err := s.q.QueryContext(ctx,
-		`SELECT artifact_id, content_hash, filename, mime_type, size_bytes, artifact_type, semantic_role, produced_by, added_by, added_at
-		 FROM work_item_artifacts WHERE work_item_id = ? ORDER BY added_at`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows4.Close()
-	wi.Artifacts = []domain.Artifact{}
-	for rows4.Next() {
-		var a domain.Artifact
-		var ts string
-		var producedBy sql.NullString
-		if err := rows4.Scan(&a.ID, &a.ContentHash, &a.Filename, &a.MimeType, &a.SizeBytes,
-			&a.ArtifactType, &a.SemanticRole, &producedBy, &a.AddedBy, &ts); err != nil {
-			return err
-		}
-		a.AddedAt, _ = time.Parse(time.RFC3339Nano, ts)
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				a.ProducedBy = &pb
-			}
-		}
-		wi.Artifacts = append(wi.Artifacts, a)
-	}
-
-	// Relations
-	rows5, err := s.q.QueryContext(ctx,
-		`SELECT relation_type, target_work_item FROM work_item_relations WHERE work_item_id = ? ORDER BY relation_type, target_work_item`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows5.Close()
-	wi.Relations = []domain.Relation{}
-	for rows5.Next() {
-		var r domain.Relation
-		if err := rows5.Scan(&r.Type, &r.TargetWorkItem); err != nil {
-			return err
-		}
-		wi.Relations = append(wi.Relations, r)
-	}
-
-	// Checkpoints
-	rows6, err := s.q.QueryContext(ctx,
-		`SELECT event_id, attempt_id, summary, progress, next_step, data, timestamp
-		 FROM work_item_checkpoints WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows6.Close()
-	wi.Checkpoints = []domain.Checkpoint{}
-	for rows6.Next() {
-		var cp domain.Checkpoint
-		var ts string
-		var data sql.NullString
-		if err := rows6.Scan(&cp.EventID, &cp.AttemptID, &cp.Summary, &cp.Progress, &cp.NextStep, &data, &ts); err != nil {
-			return err
-		}
-		cp.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		if data.Valid {
-			cp.Data = json.RawMessage(data.String)
-		}
-		wi.Checkpoints = append(wi.Checkpoints, cp)
-	}
-
-	// Observations
-	rows7, err := s.q.QueryContext(ctx,
-		`SELECT event_id, summary, data, produced_by, timestamp
-		 FROM work_item_observations WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows7.Close()
-	wi.Observations = []domain.Observation{}
-	for rows7.Next() {
-		var obs domain.Observation
-		var ts string
-		var data, producedBy sql.NullString
-		if err := rows7.Scan(&obs.EventID, &obs.Summary, &data, &producedBy, &ts); err != nil {
-			return err
-		}
-		obs.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		if data.Valid {
-			obs.Data = json.RawMessage(data.String)
-		}
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				obs.ProducedBy = &pb
-			}
-		}
-		wi.Observations = append(wi.Observations, obs)
-	}
-
-	// Findings
-	rows8, err := s.q.QueryContext(ctx,
-		`SELECT event_id, statement, confidence, source, evidence_refs, produced_by, retracted, timestamp
-		 FROM work_item_findings WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows8.Close()
-	wi.Findings = []domain.Finding{}
-	for rows8.Next() {
-		var f domain.Finding
-		var ts string
-		var evidenceRefs, producedBy sql.NullString
-		var retracted int
-		if err := rows8.Scan(&f.EventID, &f.Statement, &f.Confidence, &f.Source, &evidenceRefs, &producedBy, &retracted, &ts); err != nil {
-			return err
-		}
-		f.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		f.Retracted = retracted != 0
-		if evidenceRefs.Valid {
-			json.Unmarshal([]byte(evidenceRefs.String), &f.EvidenceRefs)
-		}
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				f.ProducedBy = &pb
-			}
-		}
-		wi.Findings = append(wi.Findings, f)
-	}
-
-	// Attempts
-	rows9, err := s.q.QueryContext(ctx,
-		`SELECT attempt_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative, COALESCE(summary, '')
-		 FROM work_item_attempts WHERE work_item_id = ? ORDER BY number`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows9.Close()
-	wi.Attempts = []domain.ExecutionAttempt{}
-	for rows9.Next() {
-		var a domain.ExecutionAttempt
-		var startedAt string
-		var completedAt, lastCheckpoint sql.NullString
-		var authoritative int
-		if err := rows9.Scan(&a.AttemptID, &a.Number, &a.ActorID, &startedAt, &completedAt, &a.Status, &lastCheckpoint, &authoritative, &a.Summary); err != nil {
-			return err
-		}
-		a.StartedAt, _ = time.Parse(time.RFC3339Nano, startedAt)
-		a.Authoritative = authoritative != 0
-		if completedAt.Valid {
-			t, _ := time.Parse(time.RFC3339Nano, completedAt.String)
-			a.CompletedAt = &t
-		}
-		if lastCheckpoint.Valid {
-			eid := domain.EventID(lastCheckpoint.String)
-			a.LastCheckpoint = &eid
-		}
-		wi.Attempts = append(wi.Attempts, a)
-	}
-
-	// Evals
-	rows10, err := s.q.QueryContext(ctx,
-		`SELECT eval_id, event_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp
-		 FROM work_item_evals WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows10.Close()
-	wi.Evals = []domain.Eval{}
-	for rows10.Next() {
-		var ev domain.Eval
-		var ts string
-		var metrics, producedBy sql.NullString
-		if err := rows10.Scan(&ev.EvalID, &ev.EventID, &ev.SubjectKind, &ev.SubjectRef, &ev.RubricRef, &ev.Summary, &metrics, &ev.Verdict, &producedBy, &ts); err != nil {
-			return err
-		}
-		ev.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		if metrics.Valid {
-			ev.Metrics = json.RawMessage(metrics.String)
-		}
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				ev.ProducedBy = &pb
-			}
-		}
-		wi.Evals = append(wi.Evals, ev)
-	}
-
-	// Outcomes
-	rows11, err := s.q.QueryContext(ctx,
-		`SELECT event_id, subject_kind, subject_ref, decision, reason, eval_ref, actor_id, timestamp
-		 FROM work_item_outcomes WHERE work_item_id = ? ORDER BY timestamp`, wi.ID)
-	if err != nil {
-		return err
-	}
-	defer rows11.Close()
-	wi.Outcomes = []domain.Outcome{}
-	for rows11.Next() {
-		var oc domain.Outcome
-		var ts string
-		if err := rows11.Scan(&oc.EventID, &oc.SubjectKind, &oc.SubjectRef, &oc.Decision, &oc.Reason, &oc.EvalRef, &oc.ActorID, &ts); err != nil {
-			return err
-		}
-		oc.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		wi.Outcomes = append(wi.Outcomes, oc)
-	}
-
-	return nil
-}
-
-func marshalEventIDs(ids []domain.EventID) string {
-	if len(ids) == 0 {
-		return "[]"
-	}
-	data, _ := json.Marshal(ids)
-	return string(data)
 }
 
 func boolToInt(b bool) int {
@@ -1694,7 +1351,7 @@ func (s *Store) GetPrivateLabels(ctx context.Context, workItemID domain.WorkItem
 // --- Query API ---
 
 func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter) ([]domain.Event, error) {
-	query := `SELECT id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature FROM events`
+	query := `SELECT ` + eventColumns + ` FROM events`
 	var conditions []string
 	var args []any
 
@@ -1726,52 +1383,20 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter) ([]dom
 	}
 	query += fmt.Sprintf(" LIMIT %d", limit)
 
-	rows, err := s.q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var events []domain.Event
-	for rows.Next() {
-		e, err := scanEventRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		parents, err := s.getParents(ctx, e.ID)
-		if err != nil {
-			return nil, err
-		}
-		e.ParentEventIDs = parents
-		events = append(events, *e)
-	}
-	return events, rows.Err()
+	return s.events(ctx, query, args...)
 }
 
 func (s *Store) GetArtifactsByHash(ctx context.Context, contentHash string) ([]domain.Artifact, error) {
-	rows, err := s.q.QueryContext(ctx,
-		`SELECT artifact_id, content_hash, filename, mime_type, size_bytes, artifact_type, semantic_role, produced_by, added_by, added_at
-		 FROM work_item_artifacts WHERE content_hash = ? ORDER BY added_at`, contentHash)
+	rows, err := s.q.QueryContext(ctx, `SELECT `+artifactColumns+` FROM work_item_artifacts WHERE content_hash = ? ORDER BY added_at`, contentHash)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var artifacts []domain.Artifact
 	for rows.Next() {
 		var a domain.Artifact
-		var ts string
-		var producedBy sql.NullString
-		if err := rows.Scan(&a.ID, &a.ContentHash, &a.Filename, &a.MimeType, &a.SizeBytes,
-			&a.ArtifactType, &a.SemanticRole, &producedBy, &a.AddedBy, &ts); err != nil {
+		if err := rows.Scan(artifactFields(&a)...); err != nil {
 			return nil, err
-		}
-		a.AddedAt, _ = time.Parse(time.RFC3339Nano, ts)
-		if producedBy.Valid {
-			var pb domain.ProducedBy
-			if err := json.Unmarshal([]byte(producedBy.String), &pb); err == nil {
-				a.ProducedBy = &pb
-			}
 		}
 		artifacts = append(artifacts, a)
 	}

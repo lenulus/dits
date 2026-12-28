@@ -9,7 +9,6 @@ import (
 // which looks at one item alone, it knows what each item is waiting for.
 type Queue struct {
 	meta    *MetaConfig
-	open    []string
 	byID    map[WorkItemID]*WorkItem
 	waiting map[WorkItemID][]WorkItemID
 	holdsUp map[WorkItemID][]WorkItemID // the reverse, without parents
@@ -23,7 +22,7 @@ type Queue struct {
 // is not waited for.
 func NewQueue(items []WorkItem, meta *MetaConfig) *Queue {
 	q := &Queue{
-		meta: meta, items: items, open: meta.OpenStatuses(),
+		meta: meta, items: items,
 		byID:    make(map[WorkItemID]*WorkItem, len(items)),
 		waiting: make(map[WorkItemID][]WorkItemID),
 		holdsUp: make(map[WorkItemID][]WorkItemID),
@@ -111,7 +110,7 @@ func (q *Queue) WaitingFor(id WorkItemID) []*WorkItem {
 
 // IsReady reports whether an item can be picked up now.
 func (q *Queue) IsReady(wi *WorkItem) bool {
-	return IsReady(wi, q.open) && len(q.waiting[wi.ID]) == 0
+	return IsReady(wi, nil) && q.meta.IsOpen(wi) && len(q.waiting[wi.ID]) == 0
 }
 
 // HoldsUp returns the unfinished items that cannot start before id is done,

@@ -110,3 +110,33 @@ func TestReadyFor(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestIsOpenFollowsTheKindsWorkflow(t *testing.T) {
+	status := func(slug, category string) WorkflowStatus { return WorkflowStatus{Slug: slug, Category: category} }
+	meta := &MetaConfig{
+		WorkKinds: []WorkKind{{Slug: "task", WorkflowSlug: "a"}, {Slug: "run", WorkflowSlug: "b"}},
+		Workflows: []Workflow{
+			{Slug: "a", Statuses: []WorkflowStatus{status("open", "open"), status("waiting", "open"), status("closed", "done")}},
+			{Slug: "b", Statuses: []WorkflowStatus{status("queued", "open"), status("waiting", "in_progress")}},
+		},
+	}
+	for _, tc := range []struct {
+		kind, status string
+		want         bool
+	}{
+		{"task", "waiting", true},
+		{"run", "waiting", false}, // open only for tasks
+		{"run", "queued", true},
+		{"run", "open", true}, // not in its workflow
+		{"run", "closed", false},
+		{"other", "waiting", true},
+		{"other", "nonsense", false},
+	} {
+		if got := meta.IsOpen(&WorkItem{Kind: tc.kind, Status: tc.status}); got != tc.want {
+			t.Errorf("%s %s: open %v, want %v", tc.kind, tc.status, got, tc.want)
+		}
+	}
+	if !(&MetaConfig{}).IsOpen(&WorkItem{Status: "x"}) {
+		t.Error("without workflows, everything is open")
+	}
+}
