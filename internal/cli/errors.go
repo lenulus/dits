@@ -87,3 +87,26 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	}
 	return usageError{cmd, errors.New(msg)}
 }
+
+// takesText lets a command's main text follow the ID, as in
+// "dits work checkpoint ACME-1 'Half done'", instead of using its flag.
+func takesText(cmd *cobra.Command, flag string) {
+	arg := " <" + flag + ">"
+	if _, required := cmd.Flags().Lookup(flag).Annotations[cobra.BashCompOneRequiredFlag]; !required {
+		arg = " [" + flag + "]"
+	}
+	cmd.Use += arg
+	cmd.Args = func(cmd *cobra.Command, args []string) error {
+		switch {
+		case len(args) == 0:
+			return errors.New("missing work item ID")
+		case len(args) == 1:
+			return nil
+		case len(args) > 2:
+			return fmt.Errorf("too many arguments; put the %s in quotes", flag)
+		case cmd.Flags().Changed(flag):
+			return fmt.Errorf("%s given twice, as an argument and as --%s", flag, flag)
+		}
+		return cmd.Flags().Set(flag, args[1]) // also satisfies a required flag
+	}
+}

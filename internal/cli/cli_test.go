@@ -243,3 +243,33 @@ func TestReady(t *testing.T) {
 	p.ok("work", "lease-release", "ACME-1")
 	ready("ACME-1 ACME-4 ACME-5")
 }
+
+func TestTextArguments(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "-t", "T")
+	p.ok("work", "lease", "ACME-1")
+	p.ok("work", "start", "ACME-1")
+	for _, c := range []string{"comment", "checkpoint", "observe", "finding", "review", "block", "complete"} {
+		p.ok("work", c, "ACME-1", "text of "+c)
+	}
+	p.ok("work", "unblock", "ACME-1")
+	p.ok("work", "start", "ACME-1")
+	p.ok("work", "fail", "ACME-1", "broke")
+
+	show := p.ok("work", "show", "ACME-1", "--json")
+	for _, c := range []string{"comment", "checkpoint", "observe", "finding", "review"} {
+		if !strings.Contains(show, "text of "+c) {
+			t.Errorf("%s: text not recorded", c)
+		}
+	}
+	for want, args := range map[string][]string{
+		"in quotes":         {"ACME-1", "two", "words"},
+		"given twice":       {"ACME-1", "a", "--summary", "b"},
+		"missing work":      {},
+		`"summary" not set`: {"ACME-1"},
+	} {
+		if got := p.fails(append([]string{"work", "checkpoint"}, args...)...); !strings.Contains(got, want) {
+			t.Errorf("%v: %q, want %q", args, got, want)
+		}
+	}
+}

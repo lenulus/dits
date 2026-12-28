@@ -567,4 +567,12 @@ func init() {
 	workDiscardCmd.Flags().String("reason", "", "Discard reason")
 	workDiscardCmd.MarkFlagRequired("subject")
 	workDiscardCmd.MarkFlagRequired("subject-kind")
+
+	takesText(workCompleteCmd, "summary")
+	takesText(workFailCmd, "error")
+	takesText(workCheckpointCmd, "summary")
+	takesText(workBlockCmd, "reason")
+	takesText(workObserveCmd, "summary")
+	takesText(workFindingCmd, "statement")
+	takesText(workReviewCmd, "scope")
 }
