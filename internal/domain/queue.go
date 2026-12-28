@@ -1,0 +1,186 @@
+package domain
+
+import (
+	"slices"
+)
+
+// Queue decides which of a project's items can be picked up. Unlike IsReady,
+// which looks at one item alone, it knows what each item is waiting for.
+type Queue struct {
+	meta    *MetaConfig
+	open    []string
+	byID    map[WorkItemID]*WorkItem
+	waiting map[WorkItemID][]WorkItemID
+	items   []WorkItem
+}
+
+// NewQueue takes all of a project's items, closed ones included.
+//
+// An item waits for the items it depends on or is blocked by, and a parent
+// waits for its children, until they are done. An item that is not known here
+// is not waited for.
+func NewQueue(items []WorkItem, meta *MetaConfig) *Queue {
+	q := &Queue{
+		meta: meta, items: items, open: meta.OpenStatuses(),
+		byID:    make(map[WorkItemID]*WorkItem, len(items)),
+		waiting: make(map[WorkItemID][]WorkItemID),
+	}
+	for i := range items {
+		q.byID[items[i].ID] = &items[i]
+	}
+	wait := func(id, on WorkItemID) {
+		other := q.byID[on]
+		if id == on || other == nil || meta.IsDone(other) || slices.Contains(q.waiting[id], on) {
+			return
+		}
+		q.waiting[id] = append(q.waiting[id], on)
+	}
+	for i := range items {
+		wi := &items[i]
+		for _, r := range wi.Relations {
+			switch r.Type {
+			case "depends_on", "blocked_by", "parent_of":
+				wait(wi.ID, r.TargetWorkItem)
+			case "blocks", "depended_on_by", "child_of":
+				wait(r.TargetWorkItem, wi.ID)
+			}
+		}
+	}
+	return q
+}
+
+// Items returns every item, in the order given to NewQueue.
+func (q *Queue) Items() []WorkItem { return q.items }
+
+// IsDone reports whether an item's status ends its workflow.
+func (q *Queue) IsDone(wi *WorkItem) bool { return q.meta.IsDone(wi) }
+
+// Relations returns an item's relations, those recorded on the other item
+// included, each once.
+func (q *Queue) Relations(id WorkItemID) []Relation {
+	var out []Relation
+	if wi := q.byID[id]; wi != nil {
+		out = slices.Clone(wi.Relations)
+	}
+	for i := range q.items {
+		for _, r := range q.items[i].Relations {
+			if r.TargetWorkItem != id || q.items[i].ID == id {
+				continue
+			}
+			back := Relation{Type: "is target of " + r.Type + " from", TargetWorkItem: q.items[i].ID}
+			for _, t := range q.meta.RelationTypes {
+				if t.Slug == r.Type && t.Inverse != "" {
+					back.Type = t.Inverse
+				}
+			}
+			if !slices.Contains(out, back) {
+				out = append(out, back)
+			}
+		}
+	}
+	return out
+}
+
+// Item returns an item by ID, or nil if it is not known.
+func (q *Queue) Item(id WorkItemID) *WorkItem { return q.byID[id] }
+
+// WaitingFor returns the unfinished items that id waits for.
+func (q *Queue) WaitingFor(id WorkItemID) []*WorkItem {
+	var out []*WorkItem
+	for _, on := range q.waiting[id] {
+		out = append(out, q.byID[on])
+	}
+	return out
+}
+
+// IsReady reports whether an item can be picked up now.
+func (q *Queue) IsReady(wi *WorkItem) bool {
+	return IsReady(wi, q.open) && len(q.waiting[wi.ID]) == 0
+}
+
+// Ready returns the given items that can be picked up now, in the order to do
+// them: highest priority first, then oldest.
+func (q *Queue) Ready(items []WorkItem) []WorkItem {
+	var out []WorkItem
+	for i := range items {
+		if q.IsReady(&items[i]) {
+			out = append(out, items[i])
+		}
+	}
+	rank := func(wi WorkItem) int { return slices.Index(q.meta.Priorities, wi.Priority) }
+	slices.SortStableFunc(out, func(a, b WorkItem) int {
+		if d := rank(b) - rank(a); d != 0 {
+			return d
+		}
+		return a.CreatedAt.Compare(b.CreatedAt)
+	})
+	return out
+}
+
+// IsDone reports whether an item's status ends its workflow.
+func (m *MetaConfig) IsDone(wi *WorkItem) bool {
+	if wi.Status == "closed" {
+		return true
+	}
+	slug := ""
+	for _, k := range m.WorkKinds {
+		if k.Slug == wi.Kind {
+			slug = k.WorkflowSlug
+		}
+	}
+	for _, w := range m.Workflows {
+		if slug != "" && w.Slug != slug {
+			continue
+		}
+		for _, s := range w.Statuses {
+			if s.Slug == wi.Status && s.Category == "done" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Ask is something an item is waiting for a particular actor to do.
+type Ask struct {
+	Item *WorkItem
+	Kind string // handoff, plan, review, lease or assignment
+	ID   string // of the handoff, plan or review
+	From ActorID
+	Text string
+	Body string
+}
+
+// Asks lists what is waiting on an actor: handoffs to them, plans and reviews
+// that others want answered, and unfinished items they hold or are assigned.
+func (q *Queue) Asks(me ActorID) []Ask {
+	var out []Ask
+	for i := range q.items {
+		wi := &q.items[i]
+		if q.IsDone(wi) {
+			continue
+		}
+		for _, h := range wi.Handoffs {
+			if h.Status == DecisionPending && h.To == me {
+				out = append(out, Ask{wi, "handoff", string(h.ID), h.From, h.Context, ""})
+			}
+		}
+		for _, p := range wi.Plans {
+			if p.Status == DecisionPending && p.ProposedBy != me {
+				out = append(out, Ask{wi, "plan", string(p.EventID), p.ProposedBy, p.Summary, p.Plan})
+			}
+		}
+		for _, r := range wi.Reviews {
+			if r.Verdict == "" && r.RequestedBy != me {
+				out = append(out, Ask{wi, "review", string(r.ID), r.RequestedBy, r.Scope, ""})
+			}
+		}
+		switch {
+		case wi.LeaseHolder != nil && *wi.LeaseHolder == me:
+			out = append(out, Ask{Item: wi, Kind: "lease"})
+		case slices.Contains(wi.Assignees, me):
+			out = append(out, Ask{Item: wi, Kind: "assignment"})
+		}
+	}
+	return out
+}

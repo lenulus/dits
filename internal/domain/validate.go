@@ -50,7 +50,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if !meta.HasPriority(p.Priority) {
-			return fmt.Errorf("unknown priority %q", p.Priority)
+			return unknownSlug("priority", p.Priority, meta.Priorities, func(p string) string { return p })
 		}
 
 	case EventWorkArtifactAdded:

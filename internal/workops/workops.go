@@ -326,6 +326,19 @@ func (w *WorkOps) ListWorkItems(ctx context.Context, filter store.WorkItemFilter
 	return out, nil
 }
 
+// Queue loads every item to decide which are ready.
+func (w *WorkOps) Queue(ctx context.Context) (*domain.Queue, error) {
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, err := w.ListWorkItems(ctx, store.WorkItemFilter{}, true)
+	if err != nil {
+		return nil, err
+	}
+	return domain.NewQueue(items, meta), nil
+}
+
 // GetEvents returns all events for a work item (raw, unordered).
 func (w *WorkOps) GetEvents(ctx context.Context, id domain.WorkItemID) ([]domain.Event, error) {
 	return w.Proj.DB.GetEventsForWorkItem(ctx, id)
@@ -339,6 +352,74 @@ type CreateResult struct {
 	SharedID domain.SharedID
 }
 
+// CreateInput describes a new work item. Parent and DependsOn take any
+// reference that ResolveWorkItem does.
+type CreateInput struct {
+	Kind, Title, Body string
+	Labels            []string
+	Priority          string
+	Parent            string
+	DependsOn         []string
+}
+
+// Create creates a new work item with its priority and relations. Everything
+// is checked first, so that a mistake does not leave half an item behind.
+func (w *WorkOps) Create(ctx context.Context, in CreateInput) (*CreateResult, error) {
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type change struct {
+		etype   domain.EventType
+		payload any
+	}
+	var changes []change
+	if in.Priority != "" {
+		changes = append(changes, change{domain.EventWorkPrioritySet, domain.PrioritySetPayload{Priority: in.Priority}})
+	}
+	link := func(relation, ref string) error {
+		target, err := w.ResolveWorkItem(ctx, ref)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, change{domain.EventWorkLinked, domain.RelationPayload{RelationType: relation, TargetWorkItem: target.ID}})
+		return nil
+	}
+	if in.Parent != "" {
+		if err := link("child_of", in.Parent); err != nil {
+			return nil, fmt.Errorf("parent: %w", err)
+		}
+	}
+	for _, ref := range in.DependsOn {
+		if err := link("depends_on", ref); err != nil {
+			return nil, fmt.Errorf("depends on: %w", err)
+		}
+	}
+	for _, c := range changes {
+		if err := domain.ValidateEvent(domain.Event{Type: c.etype, Payload: domain.MustMarshalPayload(c.payload)}, meta); err != nil {
+			return nil, fmt.Errorf("validation: %w", err)
+		}
+	}
+	res, err := w.CreateWorkItem(ctx, in.Kind, in.Title, in.Body, in.Labels)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range changes {
+		wi, err := w.simpleEvent(ctx, res.WorkItem.ID, c.etype, c.payload, true)
+		if err != nil {
+			return nil, fmt.Errorf("created %s, but: %w", res.SharedID, err)
+		}
+		wi.SharedID = res.SharedID
+		res.WorkItem = wi
+	}
+	return res, nil
+}
+
+// SetPriority changes an item's priority to one the project defines.
+func (w *WorkOps) SetPriority(ctx context.Context, id domain.WorkItemID, priority string) (*domain.WorkItem, error) {
+	return w.simpleEvent(ctx, id, domain.EventWorkPrioritySet, domain.PrioritySetPayload{Priority: priority}, true)
+}
+
 // CreateWorkItem creates a new work item with optional labels.
 func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, labels []string) (*CreateResult, error) {
 	if title == "" {
@@ -350,6 +431,13 @@ func (w *WorkOps) CreateWorkItem(ctx context.Context, kind, title, body string, 
 	meta, err := w.LoadMeta(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	for _, l := range labels {
+		e := domain.Event{Type: domain.EventWorkLabelAdded, Payload: domain.MustMarshalPayload(domain.LabelPayload{LabelSlug: l})}
+		if err := domain.ValidateEvent(e, meta); err != nil {
+			return nil, fmt.Errorf("validation: %w", err)
+		}
 	}
 
 	payload := domain.WorkCreatedPayload{Title: title, Body: body, Kind: kind}

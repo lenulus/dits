@@ -713,3 +713,33 @@ func TestRequiredReviews(t *testing.T) {
 	do(nil, w.Proj.DB.SaveMeta(ctx, meta))
 	do(w.Close(ctx, id))
 }
+
+func TestCreateWithRelationsAndPriority(t *testing.T) {
+	w := newTestOps(t)
+	ctx := context.Background()
+	parent, err := w.Create(ctx, workops.CreateInput{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := string(parent.SharedID)
+	for _, in := range []workops.CreateInput{
+		{Title: "T", Priority: "nonsense"},
+		{Title: "T", Parent: "nonsense"},
+		{Title: "T", DependsOn: []string{ref, "nonsense"}},
+		{Title: "T", Labels: []string{"nonsense"}},
+	} {
+		if _, err := w.Create(ctx, in); err == nil {
+			t.Errorf("%+v was accepted", in)
+		}
+	}
+	if items, _ := w.ListWorkItems(ctx, store.WorkItemFilter{}, true); len(items) != 1 {
+		t.Errorf("a refused create left items behind: %d", len(items))
+	}
+	res, err := w.Create(ctx, workops.CreateInput{Title: "Child", Priority: "high", Parent: ref, DependsOn: []string{ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wi := res.WorkItem; wi.Priority != "high" || len(wi.Relations) != 2 {
+		t.Errorf("got %+v", wi)
+	}
+}

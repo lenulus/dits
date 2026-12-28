@@ -271,7 +271,7 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ready=true is the canonical "actionable now" filter. We deliberately
-	// load the unfiltered set and apply domain.IsReady in Go rather than
+	// load the unfiltered set and apply domain.Queue in Go rather than
 	// pushing the predicate into SQL. Two reasons:
 	//
 	//  1. Correctness. domain.IsReady also rejects items with a running
@@ -281,7 +281,7 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 	//     IsReady would reject.
 	//
 	//  2. Single source of truth. The dits_work_list MCP tool also routes
-	//     through domain.IsReady; both handlers are guarded by a
+	//     through domain.Queue; both handlers are guarded by a
 	//     conformance test (TestReadyFilterConformance) that checks they
 	//     return the same set for the same state. Drift here is the kind
 	//     of bug that's expensive to find without that test.
@@ -292,6 +292,10 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 	// post-filter. Do not replace the Go pass with SQL alone.
 	readyFilter := q.Get("ready") == "true"
 
+	limit, offset := filter.Limit, filter.Offset
+	if readyFilter {
+		filter.Limit, filter.Offset = 0, 0 // applied to the ready items below
+	}
 	items, err := s.db.ListWorkItems(r.Context(), filter)
 	if err != nil {
 		s.jsonError(w, fmt.Sprintf("listing work items: %v", err), http.StatusInternalServerError)
@@ -304,15 +308,16 @@ func (s *Server) handleListWorkItemsV2(w http.ResponseWriter, r *http.Request) {
 			s.jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		openStatuses := meta.OpenStatuses()
-		filtered := items[:0]
-		for i := range items {
-			wi := items[i]
-			if domain.IsReady(&wi, openStatuses) {
-				filtered = append(filtered, wi)
-			}
+		all, err := s.db.ListWorkItems(r.Context(), store.WorkItemFilter{})
+		if err != nil {
+			s.jsonError(w, fmt.Sprintf("listing work items: %v", err), http.StatusInternalServerError)
+			return
 		}
-		items = filtered
+		items = domain.NewQueue(all, meta).Ready(items)
+		items = items[min(max(offset, 0), len(items)):]
+		if limit > 0 && limit < len(items) {
+			items = items[:limit]
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
