@@ -832,3 +832,50 @@ func TestOpen_RepairsHeads(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []domain.EventID{e2.ID}, heads)
 }
+
+func TestTimesCompare(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.db")
+	db, err := sqlite.Open(path)
+	require.NoError(t, err)
+	ctx := context.Background()
+	sec := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	var want []domain.EventID
+	var last []domain.EventID
+	for _, d := range []time.Duration{0, 1, 5 * time.Millisecond, 50 * time.Millisecond, 500 * time.Millisecond, time.Second} {
+		e := makeEvent("wrk_1", domain.EventWorkCommented, last, "a", sec.Add(d), domain.CommentPayload{Body: "x"})
+		require.NoError(t, db.AppendEvents(ctx, []domain.Event{e}))
+		want, last = append(want, e.ID), []domain.EventID{e.ID}
+	}
+	check := func(db *sqlite.Store) {
+		t.Helper()
+		for i, since := range []time.Time{sec.Add(-1), sec, sec.Add(1), sec.Add(5 * time.Millisecond)} {
+			events, err := db.ListEvents(ctx, store.EventFilter{Since: since})
+			require.NoError(t, err)
+			var got []domain.EventID
+			for _, e := range events {
+				got = append(got, e.ID)
+			}
+			assert.Equal(t, want[i:], got, "since %s", since)
+		}
+		e, err := db.GetEvent(ctx, want[2])
+		require.NoError(t, err)
+		assert.True(t, e.Timestamp.Equal(sec.Add(5*time.Millisecond)), "the time itself changed: %s", e.Timestamp)
+	}
+	check(db)
+	require.NoError(t, db.Close())
+
+	// As stored before.
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	for i, old := range []string{"2026-01-01T12:00:00Z", "2026-01-01T12:00:00.000000001Z", "2026-01-01T12:00:00.005Z", "2026-01-01T12:00:00.05Z", "2026-01-01T12:00:00.5Z", "2026-01-01T12:00:01Z"} {
+		_, err = raw.Exec(`UPDATE events SET timestamp = ? WHERE id = ?`, old, want[i])
+		require.NoError(t, err)
+	}
+	_, err = raw.Exec(`PRAGMA user_version = 6`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	db, err = sqlite.Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	check(db)
+}

@@ -94,7 +94,38 @@ func (s *Store) migrate() error {
 //	4: when each review was completed
 //	5: attempt summaries
 //	6: dag_heads without events that others follow
-const derivedStateVersion = 6
+//	7: times that sort as text
+const derivedStateVersion = 7
+
+// timeText is how times are stored. All have the same length, so that SQL can
+// compare and sort them; RFC3339Nano leaves out trailing zeros, which makes
+// 12:00:00Z come after 12:00:00.5Z.
+func timeText(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
+
+// padTimes rewrites times stored in RFC3339Nano.
+func (s *Store) padTimes(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, c := range [][2]string{
+		{"events", "timestamp"},
+		{"work_items", "lease_expires_at"}, {"work_items", "created_at"}, {"work_items", "updated_at"}, {"work_items", "closed_at"},
+		{"work_item_comments", "timestamp"}, {"work_item_artifacts", "added_at"}, {"work_item_checkpoints", "timestamp"},
+		{"work_item_observations", "timestamp"}, {"work_item_findings", "timestamp"},
+		{"work_item_attempts", "started_at"}, {"work_item_attempts", "completed_at"},
+		{"work_item_evals", "timestamp"}, {"work_item_outcomes", "timestamp"},
+	} {
+		// The seconds end at the 19th character.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`UPDATE %[1]s SET %[2]s = substr(%[2]s, 1, 19) || '.' || substr(rtrim(substr(%[2]s, 21), 'Z') || '000000000', 1, 9) || 'Z'
+			 WHERE length(%[2]s) BETWEEN 20 AND 29 AND %[2]s LIKE '%%Z'`, c[0], c[1])); err != nil {
+			return fmt.Errorf("%s.%s: %w", c[0], c[1], err)
+		}
+	}
+	return tx.Commit()
+}
 
 func (s *Store) backfill() error {
 	var version int
@@ -108,6 +139,9 @@ func (s *Store) backfill() error {
 	ctx := context.Background()
 	if err := s.repairHeads(ctx); err != nil {
 		return err
+	}
+	if err := s.padTimes(ctx); err != nil {
+		return fmt.Errorf("rewriting times: %w", err)
 	}
 	items, err := s.ListWorkItems(ctx, store.WorkItemFilter{})
 	if err != nil {
@@ -196,7 +230,7 @@ func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
 			`INSERT OR IGNORE INTO events (id, work_item_id, type, payload, meta_version, actor_id, timestamp, emitted_by, signature)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, e.WorkItemID, e.Type, payload, e.MetaVersion, e.ActorID,
-			e.Timestamp.UTC().Format(time.RFC3339Nano), emittedBy, e.Signature,
+			timeText(e.Timestamp), emittedBy, e.Signature,
 		)
 		if err != nil {
 			return fmt.Errorf("inserting event %s: %w", e.ID, err)
@@ -359,7 +393,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 
 	var closedAt *string
 	if wi.ClosedAt != nil {
-		v := wi.ClosedAt.UTC().Format(time.RFC3339Nano)
+		v := timeText(*wi.ClosedAt)
 		closedAt = &v
 	}
 
@@ -377,7 +411,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 
 	var leaseExpiresAt *string
 	if wi.LeaseExpiresAt != nil {
-		v := wi.LeaseExpiresAt.UTC().Format(time.RFC3339Nano)
+		v := timeText(*wi.LeaseExpiresAt)
 		leaseExpiresAt = &v
 	}
 
@@ -423,8 +457,8 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 		leaseHolder, leaseExpiresAt, wi.LeaseID, wi.LeaseGeneration,
 		currentAttempt, boolToInt(wi.Blocked), wi.BlockedReason, wi.RetainedOutcomeRef, wi.CompletedAttempt, wi.FailedAttempt,
 		jsonColumn(wi.Plans), jsonColumn(wi.Handoffs), jsonColumn(wi.Reviews),
-		wi.CreatedBy, wi.CreatedAt.UTC().Format(time.RFC3339Nano),
-		wi.UpdatedAt.UTC().Format(time.RFC3339Nano), closedAt, wi.EventCount,
+		wi.CreatedBy, timeText(wi.CreatedAt),
+		timeText(wi.UpdatedAt), closedAt, wi.EventCount,
 	)
 	if err != nil {
 		return fmt.Errorf("upserting work item: %w", err)
@@ -457,7 +491,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO work_item_comments (event_id, work_item_id, actor_id, body, produced_by, timestamp) VALUES (?, ?, ?, ?, ?, ?)`,
-			c.EventID, wi.ID, c.ActorID, c.Body, producedBy, c.Timestamp.UTC().Format(time.RFC3339Nano),
+			c.EventID, wi.ID, c.ActorID, c.Body, producedBy, timeText(c.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -477,7 +511,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.ID, wi.ID, a.ContentHash, a.Filename, a.MimeType, a.SizeBytes,
 			a.ArtifactType, a.SemanticRole, producedBy,
-			a.AddedBy, a.AddedAt.UTC().Format(time.RFC3339Nano),
+			a.AddedBy, timeText(a.AddedAt),
 		); err != nil {
 			return err
 		}
@@ -505,7 +539,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_checkpoints (event_id, work_item_id, attempt_id, summary, progress, next_step, data, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			cp.EventID, wi.ID, cp.AttemptID, cp.Summary, cp.Progress, cp.NextStep, data,
-			cp.Timestamp.UTC().Format(time.RFC3339Nano),
+			timeText(cp.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -528,7 +562,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_observations (event_id, work_item_id, summary, data, produced_by, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			obs.EventID, wi.ID, obs.Summary, data, producedBy,
-			obs.Timestamp.UTC().Format(time.RFC3339Nano),
+			timeText(obs.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -552,7 +586,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_findings (event_id, work_item_id, statement, confidence, source, evidence_refs, produced_by, retracted, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			f.EventID, wi.ID, f.Statement, f.Confidence, f.Source, evidenceRefs, producedBy,
-			boolToInt(f.Retracted), f.Timestamp.UTC().Format(time.RFC3339Nano),
+			boolToInt(f.Retracted), timeText(f.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -563,7 +597,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 	for _, a := range wi.Attempts {
 		var completedAt, lastCheckpoint *string
 		if a.CompletedAt != nil {
-			v := a.CompletedAt.UTC().Format(time.RFC3339Nano)
+			v := timeText(*a.CompletedAt)
 			completedAt = &v
 		}
 		if a.LastCheckpoint != nil {
@@ -574,7 +608,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_attempts (attempt_id, work_item_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative, summary)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.AttemptID, wi.ID, a.Number, a.ActorID,
-			a.StartedAt.UTC().Format(time.RFC3339Nano), completedAt, a.Status, lastCheckpoint,
+			timeText(a.StartedAt), completedAt, a.Status, lastCheckpoint,
 			boolToInt(a.Authoritative), a.Summary,
 		); err != nil {
 			return err
@@ -598,7 +632,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_evals (eval_id, event_id, work_item_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ev.EvalID, ev.EventID, wi.ID, ev.SubjectKind, ev.SubjectRef, ev.RubricRef, ev.Summary,
-			metrics, ev.Verdict, producedBy, ev.Timestamp.UTC().Format(time.RFC3339Nano),
+			metrics, ev.Verdict, producedBy, timeText(ev.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -611,7 +645,7 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			`INSERT INTO work_item_outcomes (event_id, work_item_id, subject_kind, subject_ref, decision, reason, eval_ref, actor_id, timestamp)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			oc.EventID, wi.ID, oc.SubjectKind, oc.SubjectRef, oc.Decision, oc.Reason, oc.EvalRef,
-			oc.ActorID, oc.Timestamp.UTC().Format(time.RFC3339Nano),
+			oc.ActorID, timeText(oc.Timestamp),
 		); err != nil {
 			return err
 		}
@@ -681,7 +715,7 @@ func (s *Store) ListWorkItems(ctx context.Context, filter store.WorkItemFilter) 
 	}
 	if filter.Ready != nil && *filter.Ready {
 		conditions = append(conditions, "(w.lease_holder IS NULL OR w.lease_expires_at < ?)")
-		args = append(args, time.Now().UTC().Format(time.RFC3339Nano))
+		args = append(args, timeText(time.Now()))
 	}
 	if filter.Blocked != nil {
 		conditions = append(conditions, "w.blocked = ?")
@@ -1668,7 +1702,7 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter) ([]dom
 	}
 	if !filter.Since.IsZero() {
 		conditions = append(conditions, "timestamp > ?")
-		args = append(args, filter.Since.UTC().Format(time.RFC3339Nano))
+		args = append(args, timeText(filter.Since))
 	}
 	if filter.Type != "" {
 		conditions = append(conditions, "type = ?")
