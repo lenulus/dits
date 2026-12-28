@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"context"
 	"github.com/lenulus/pf/internal/blob"
@@ -152,5 +153,80 @@ func TestLeaseFromOldServer(t *testing.T) {
 	p.ok("work", "create", "T")
 	if _, errOut, err := p.run("work", "lease", "ACME-1"); err != nil || !strings.Contains(errOut, "too old") {
 		t.Errorf("lease: %v %s", err, errOut)
+	}
+}
+
+// Agents choose from what these commands show, and poll them while they wait.
+func TestShowingItemsSyncsFirst(t *testing.T) {
+	ts := newServer(t, nil)
+	a, b := joined(t, ts.URL), joined(t, ts.URL)
+	for i, args := range [][]string{{"work", "ready"}, {"work", "list"}, {"work", "show", "ACME-3"}, {"work", "inbox"}} {
+		title := "Title " + strings.Repeat("x", i+1) + "."
+		a.ok("work", "create", title)
+		id := "ACME-" + string(rune('1'+i))
+		a.ok("sync")
+		if args[1] == "inbox" {
+			a.ok("work", "handoff", id, "--to", b.json("identity", "show")["actor_id"].(string), "--context", "Please")
+			a.ok("sync")
+		}
+		if out, _, _ := b.run(append(args, "--offline")...); strings.Contains(out, title) {
+			t.Errorf("%v --offline asked the server: %s", args, out)
+		}
+		if out := b.ok(args...); !strings.Contains(out, title) {
+			t.Errorf("%v did not get the latest: %s", args, out)
+		}
+	}
+	// What was done here goes out, too.
+	b.ok("work", "comment", "ACME-1", "from b")
+	b.ok("work", "ready")
+	if out := a.ok("work", "show", "ACME-1"); !strings.Contains(out, "from b") {
+		t.Errorf("the comment did not arrive: %s", out)
+	}
+
+	ts.Close()
+	out, errOut, err := b.run("work", "list", "--json")
+	if err != nil || !strings.Contains(errOut, "may be out of date (last synced ") || !strings.HasPrefix(out, "[") {
+		t.Errorf("list without a server: %v %s %s", err, errOut, out)
+	}
+	if _, errOut, err := b.run("work", "list", "--offline"); err != nil || errOut != "" {
+		t.Errorf("list --offline: %v %s", err, errOut)
+	}
+}
+
+// Both machines made an ACME-1. The one that syncs last sees its own item
+// under that ID until then, and must get that item, not the other's.
+func TestShowKeepsToTheItemMeant(t *testing.T) {
+	ts := newServer(t, nil)
+	a, b := joined(t, ts.URL), joined(t, ts.URL)
+	b.ok("work", "create", "Of b")
+	a.ok("work", "create", "Of a")
+	a.ok("sync")
+	out, errOut, err := b.run("work", "show", "ACME-1")
+	if err != nil || !strings.Contains(out, "Of b") || !strings.Contains(out, "ACME-2") || !strings.Contains(errOut, "ACME-1 is now ACME-2") {
+		t.Errorf("show: %v %s %s", err, errOut, out)
+	}
+}
+
+func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
+	stop := make(chan struct{})
+	slow := false
+	ts := newServer(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if slow {
+				<-stop
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	p := joined(t, ts.URL)
+	slow = true
+	defer close(stop)
+	start := time.Now()
+	if _, errOut, err := p.run("work", "ready"); err != nil || !strings.Contains(errOut, "out of date") {
+		t.Errorf("ready: %v %s", err, errOut)
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Errorf("waited %s", d)
 	}
 }

@@ -76,11 +76,14 @@ Aliases: `ls`
 | `--status` | `-s` | | Filter by status |
 | `--kind` | `-k` | | Filter by kind |
 | `--all` | `-a` | `false` | Include closed work items |
+| `--offline` | | `false` | Show what is known here, without asking the server |
+
+If the project has a server, `list`, `ready`, `inbox` and `show` sync first, so that they show what others did. This also sends your own changes. If the server does not answer within 5 seconds, they show what is known here and note on standard error how old that is. `--offline` skips the sync.
 
 ### dits work ready
 
 ```
-dits work ready [--kind <kind>] [--limit <n>]
+dits work ready [--kind <kind>] [--limit <n>] [--offline]
 ```
 
 Lists the items you can pick up now, in the order to do them: highest priority first, then those that hold up more items, then oldest. An item counts as urgent as the most urgent one it holds up. Left out are items that are:
@@ -93,7 +96,7 @@ Each item comes with its description, shortened if it is long, and a note of wha
 ### dits work inbox
 
 ```
-dits work inbox
+dits work inbox [--offline]
 ```
 
 Lists what is waiting on you: handoffs to you, plans and reviews that others want answered, results of items you created or completed that are not closed yet, and unfinished items you have leased or are assigned.
@@ -107,7 +110,7 @@ dits work priority <id> <low|medium|high|critical>
 ### dits work show
 
 ```
-dits work show <id>
+dits work show <id> [--offline]
 ```
 
 Accepts shared ID (`PROJ-1`) or canonical ID (`wrk_01...`). Displays full work item details including coordination state, artifacts, attempts, checkpoints, observations, findings, comments, and local overlay data.
@@ -193,7 +196,7 @@ Leases a work item. Duration determined by meta lease policy for the work kind (
 
 If the project has a server, this command syncs, and the server decides who gets the lease: of several that ask at once, one succeeds. If the server cannot be reached, the command fails. `--offline` leases anyway, but someone else may then do the same work; after a sync, one of the leases wins.
 
-`lease`, `lease-renew`, `lease-release`, `start`, `checkpoint`, `complete`, `fail` and `close` also sync afterwards, so that others know who has the work. If that fails, the change stands and the command says so. Other changes need `dits sync`.
+`lease`, `lease-renew`, `lease-release`, `start`, `checkpoint`, `complete`, `fail` and `close` also sync afterwards, so that others know who has the work. If that fails, the change stands and the command says so. Other changes go with the next sync: `dits sync`, or a command that shows items.
 
 An attempt still running when its lease ends was interrupted. The item is ready again, and shows in the inbox of whoever was working on it:
 - If they lease it, the same attempt goes on, without another `start`.

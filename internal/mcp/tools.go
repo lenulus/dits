@@ -265,6 +265,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithBoolean("include_closed", mcp.Description("Include closed items")),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		w.Refresh(ctx)
 		filter := store.WorkItemFilter{
 			Status: req.GetString("status", ""),
 			Kind:   req.GetString("kind", ""),
@@ -317,7 +318,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithString("id", mcp.Description("Work item ID or shared ID"), mcp.Required()),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		wi, err := w.ResolveWorkItem(ctx, req.GetString("id", ""))
+		wi, err := w.RefreshItem(ctx, req.GetString("id", ""))
 		if err != nil {
 			return errResult(err)
 		}
@@ -394,6 +395,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, results of items you created or completed that are not closed yet, your interrupted attempts, and unfinished items you have leased or are assigned."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		w.Refresh(ctx)
 		q, err := w.Queue(ctx)
 		if err != nil {
 			return errResult(err)

@@ -83,6 +83,8 @@ type ActorStore interface {
 type SyncStore interface {
 	GetRemoteHeads(ctx context.Context, nodeID domain.NodeID) ([]domain.EventID, error)
 	SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads []domain.EventID) error
+	// GetLastSync returns when heads were last set for the node; zero: never.
+	GetLastSync(ctx context.Context, nodeID domain.NodeID) (time.Time, error)
 	GetSyncRemoteURL(ctx context.Context, nodeID domain.NodeID) (string, error)
 	SetSyncRemote(ctx context.Context, nodeID domain.NodeID, url string) error
 }

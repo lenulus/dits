@@ -26,7 +26,7 @@ To work on an item:
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
   dits work complete ACME-1 "what I did"   finish and close it; or: dits work fail ACME-1 "why"
-  dits sync                                let others see it, if the project has a server`,
+  dits sync                                send the rest, such as new items and comments, if there is a server`,
 }
 
 // --- Helpers ---
@@ -39,6 +39,25 @@ func openWorkOps() (*workops.WorkOps, error) {
 	w.SetLogger(cliLogger)
 	w.OnNotice = func(msg string) { fmt.Fprintln(os.Stderr, "Note: "+msg) }
 	return w, nil
+}
+
+// openFresh is openWorkOps for commands that show things: it gets the latest
+// from the server first, unless the user does not want that.
+func openFresh(cmd *cobra.Command) (*workops.WorkOps, error) {
+	w, err := openWorkOps()
+	if err != nil {
+		return nil, err
+	}
+	if offline, _ := cmd.Flags().GetBool("offline"); !offline {
+		w.Refresh(cmd.Context())
+	}
+	return w, nil
+}
+
+func offlineFlag(cmds ...*cobra.Command) {
+	for _, c := range cmds {
+		c.Flags().Bool("offline", false, "Show what is known here, without asking the server")
+	}
 }
 
 func workItemDisplayID(wi *domain.WorkItem) string { return workops.DisplayID(wi) }
@@ -94,7 +113,7 @@ var workListCmd = &cobra.Command{
 	Short:   "List work items",
 	Aliases: []string{"ls"},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		w, err := openWorkOps()
+		w, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}
@@ -139,7 +158,7 @@ var workReadyCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		kind, _ := cmd.Flags().GetString("kind")
 		limit, _ := cmd.Flags().GetInt("limit")
-		w, err := openWorkOps()
+		w, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}
@@ -239,7 +258,11 @@ var workShowCmd = &cobra.Command{
 		defer w.Shutdown()
 
 		ctx := context.Background()
-		wi, err := w.ResolveWorkItem(ctx, args[0])
+		find := w.RefreshItem
+		if offline, _ := cmd.Flags().GetBool("offline"); offline {
+			find = w.ResolveWorkItem
+		}
+		wi, err := find(ctx, args[0])
 		if err != nil {
 			return err
 		}
@@ -731,6 +754,7 @@ func init() {
 	workCreateCmd.MarkFlagRequired("title")
 	textArg(workCreateCmd, "title", 0)
 
+	offlineFlag(workReadyCmd, workListCmd, workShowCmd)
 	workReadyCmd.Flags().StringP("kind", "k", "", "Filter by kind")
 	workReadyCmd.Flags().IntP("limit", "n", 0, "List at most this many; 0 lists all (default 10, or all with --json)")
 

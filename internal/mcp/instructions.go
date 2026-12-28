@@ -11,6 +11,6 @@ To work on an item:
 4. dits_work_start: begin an attempt.
 5. dits_work_checkpoint: record progress; this also renews the lease.
 6. dits_work_complete with what you did, once it is checked and in place: this also closes the item. Or dits_work_fail with why. Either stays visible to whoever comes next. If the item stays open because it needs approval, ask with dits_work_review.
-7. dits_sync: get and send everything else, if the project has a server. Steps 3 to 6 sync by themselves.
+7. dits_sync: send the rest, such as new items and comments, if the project has a server. The other steps, and dits_work_show, sync by themselves.
 
 If you were interrupted, the item is in your inbox: lease it again and carry on with the same attempt.`

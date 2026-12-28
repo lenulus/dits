@@ -13,6 +13,9 @@ import (
 // How long a command waits for the server when it was not asked to sync.
 const shareTimeout = 30 * time.Second
 
+// How long a command that only shows things waits for the server to answer.
+const refreshPatience = 5 * time.Second
+
 type sharingKey struct{}
 
 // shared runs f and, if the project has a server, syncs afterwards. It is for
@@ -28,15 +31,15 @@ func shared[T any](w *WorkOps, ctx context.Context, f func(context.Context) (T, 
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, shareTimeout)
 	defer cancel()
-	if err := w.syncQuietly(syncCtx); err != nil {
+	if err := w.syncQuietly(syncCtx, 0); err != nil {
 		w.notify("Done here, but others do not see it yet: %v. Run dits sync when the server can be reached.", err)
 	}
 	return res, nil
 }
 
 // syncQuietly syncs, and reports only what changes the meaning of an ID.
-func (w *WorkOps) syncQuietly(ctx context.Context) error {
-	res, err := w.Sync(ctx, "")
+func (w *WorkOps) syncQuietly(ctx context.Context, patience time.Duration) error {
+	res, err := w.sync(ctx, "", patience)
 	if res != nil {
 		for _, c := range res.Renumbered {
 			w.notify("%s is now %s: %s", c.Old, c.New, c.Title)
@@ -68,7 +71,7 @@ func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 
 	// Others may change the item between the sync and the claim.
 	for range 5 {
-		if err := w.syncQuietly(ctx); err != nil {
+		if err := w.syncQuietly(ctx, 0); err != nil {
 			return nil, unreachable(err)
 		}
 		res, events, err := w.newLease(ctx, id)
@@ -108,4 +111,33 @@ func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 		return res, err
 	}
 	return nil, errors.New("others keep changing this item; try again, or choose another")
+}
+
+// Refresh syncs, if the project has a server, so that what is shown next is
+// what others see too. If that fails, it only says how old the copy here is.
+func (w *WorkOps) Refresh(ctx context.Context) {
+	if w.Proj.Config.ServerURL == "" {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, shareTimeout)
+	defer cancel()
+	err := w.syncQuietly(syncCtx, refreshPatience)
+	if err == nil {
+		return
+	}
+	age := "this machine has never synced"
+	if at, dbErr := w.Proj.DB.GetLastSync(ctx, defaultServerNodeID); dbErr == nil && !at.IsZero() {
+		age = fmt.Sprintf("last synced %s ago, at %s", max(0, time.Since(at)).Round(time.Second), at.Format(time.RFC3339))
+	}
+	w.notify("This may be out of date (%s): %v", age, err)
+}
+
+// RefreshItem is Refresh, and then returns the item meant by ref. That is the
+// one meant before, if the sync gives its short ID to another.
+func (w *WorkOps) RefreshItem(ctx context.Context, ref string) (*domain.WorkItem, error) {
+	if known, err := w.ResolveWorkItem(ctx, ref); err == nil {
+		ref = string(known.ID)
+	}
+	w.Refresh(ctx)
+	return w.ResolveWorkItem(ctx, ref)
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
@@ -37,6 +38,13 @@ type SyncResult struct {
 // is set, an error is returned. The first explicit URL is persisted to config
 // (matching the CLI behavior).
 func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, error) {
+	return w.sync(ctx, serverURL, 0)
+}
+
+// sync is Sync, but gives up if the server takes longer than patience to answer
+// (0: no limit). What it answered is then still applied in full, and files are
+// still copied: a later sync would not do that again.
+func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Duration) (*SyncResult, error) {
 	proj := w.Proj
 
 	if serverURL == "" {
@@ -67,7 +75,12 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 		return nil, err
 	}
 	client := dsync.NewClient(serverURL).WithToken(token)
-	resp, err := client.Sync(ctx, req)
+	askCtx, cancel := ctx, context.CancelFunc(func() {})
+	if patience > 0 {
+		askCtx, cancel = context.WithTimeout(ctx, patience)
+	}
+	resp, err := client.Sync(askCtx, req)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)
 	}

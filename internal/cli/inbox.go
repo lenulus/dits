@@ -14,11 +14,11 @@ var workInboxCmd = &cobra.Command{
 	Short: "List what is waiting on you: handoffs, plans, reviews and your own items",
 	Long: "List what is waiting on you: handoffs to you, plans and reviews that others want answered, " +
 		"results of items you created or completed, work of yours that was interrupted, and unfinished items you " +
-		"have leased or are assigned. Run dits sync first to get what others sent.",
+		"have leased or are assigned.",
 	SuggestFor: []string{"mine", "pending", "waiting", "todo"},
 	Args:       cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		w, err := openWorkOps()
+		w, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}
@@ -101,6 +101,7 @@ func printAsk(q *domain.Queue, a domain.Ask, who *domain.People) {
 }
 
 func init() {
+	offlineFlag(workInboxCmd)
 	workCmd.AddCommand(workInboxCmd)
 }
 

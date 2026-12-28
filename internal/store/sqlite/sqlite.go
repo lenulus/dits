@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -1469,13 +1470,32 @@ func (s *Store) SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads 
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sync_remotes (node_id, last_sync_at) VALUES (?, ?)
+		 ON CONFLICT(node_id) DO UPDATE SET last_sync_at = excluded.last_sync_at`,
+		nodeID, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
 
 	return tx.Commit()
 }
 
+// GetLastSync returns when this project last synced with a node; zero: never.
+func (s *Store) GetLastSync(ctx context.Context, nodeID domain.NodeID) (time.Time, error) {
+	var at sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT last_sync_at FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !at.Valid {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339, at.String)
+}
+
 func (s *Store) GetSyncRemoteURL(ctx context.Context, nodeID domain.NodeID) (string, error) {
 	var url string
-	err := s.db.QueryRowContext(ctx, `SELECT url FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&url)
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(url, '') FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&url)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
