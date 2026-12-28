@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -83,7 +84,15 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	if cmd.SuggestionsMinimumDistance <= 0 {
 		cmd.SuggestionsMinimumDistance = 2
 	}
-	if s := cmd.SuggestionsFor(name); len(s) > 0 {
+	s := cmd.SuggestionsFor(name)
+	if cmd == rootCmd && len(s) == 0 {
+		for _, c := range workCmd.Commands() {
+			if c.Name() == name || slices.Contains(c.SuggestFor, name) {
+				s = append(s, "dits work "+c.Name())
+			}
+		}
+	}
+	if len(s) > 0 {
 		msg += "; did you mean " + strings.Join(s, " or ") + "?"
 	}
 	return usageError{cmd, errors.New(msg)}

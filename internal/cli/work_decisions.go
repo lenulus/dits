@@ -51,7 +51,11 @@ func handoffDecisionCmd(use, short string, accept bool, commentFlag, done string
 		if _, err := w.DecideHandoff(ctx, wi.ID, domain.HandoffID(handoff), accept, comment); err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"accepted": accept}, "%s handoff of %s\n", done, workItemDisplayID(wi))
+		next := ""
+		if accept {
+			next = fmt.Sprintf("To work on it: dits work lease %s\n", workItemDisplayID(wi))
+		}
+		return report(cmd, wi, map[string]any{"accepted": accept}, "%s handoff of %s\n%s", done, workItemDisplayID(wi), next)
 	})
 	cmd.Flags().String("handoff-id", "", "Handoff ID (default: the only pending handoff to you)")
 	return cmd

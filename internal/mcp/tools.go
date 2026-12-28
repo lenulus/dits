@@ -315,7 +315,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	// ---------- Mutating tools ----------
 
 	s.AddTool(mcp.NewTool("dits_work_inbox",
-		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, and unfinished items you have leased or are assigned."),
+		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, results of items you created or completed that are not closed yet, and unfinished items you have leased or are assigned."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := w.Queue(ctx)

@@ -24,7 +24,7 @@ To work on an item:
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
   dits work complete ACME-1 "what I did"   or: dits work fail ACME-1 "why"
-  dits work close ACME-1                   once the result is accepted
+  dits work close ACME-1                   once you have checked the result
   dits sync                                let others see it, if the project has a server`,
 }
 
@@ -381,7 +381,8 @@ var workCommentCmd = &cobra.Command{
 
 var workCloseCmd = &cobra.Command{
 	Use:   "close <id>",
-	Short: "Close an item whose result is accepted",
+	Short: "Close an item that is done",
+	Long:  "Close an item that is done, so that items waiting for it can start. Refused if the project requires approvals for its kind and they are missing.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()

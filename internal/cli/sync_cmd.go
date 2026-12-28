@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,9 @@ var syncCmd = &cobra.Command{
 		w.SetLogger(cliLogger)
 		defer w.Shutdown()
 
+		if serverURL == "" && w.Proj.Config.ServerURL == "" {
+			return errors.New("this project has no server, so your work is only on this machine; add one with: dits remote set <url>")
+		}
 		if !jsonOutput(cmd) {
 			fmt.Printf("Syncing with %s...\n", firstNonEmpty(serverURL, w.Proj.Config.ServerURL))
 		}
