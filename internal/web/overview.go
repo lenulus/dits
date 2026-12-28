@@ -191,23 +191,26 @@ func (pr *project) working() []task {
 	var out []task
 	items := pr.q.Items()
 	for i := range items {
-		wi := &items[i]
-		if pr.q.IsDone(wi) || wi.LeaseHolder == nil {
-			continue
+		if wi := &items[i]; !pr.q.IsDone(wi) && wi.LeaseHolder != nil {
+			out = append(out, pr.task(wi))
 		}
-		t := task{ref: refTo(wi), Who: pr.name(*wi.LeaseHolder), Since: wi.UpdatedAt}
-		if wi.LeaseExpiresAt != nil {
-			t.Until = *wi.LeaseExpiresAt
-		}
-		if a := wi.Running(); a != nil {
-			at, last := heard(wi, a)
-			t.Since, t.Heard, t.Last, t.Progress = a.StartedAt, last.Timestamp, last.Summary, int(last.Progress*100)
-			t.Quiet = pr.now.Sub(at) > 3*t.Until.Sub(pr.now)
-		}
-		out = append(out, t)
 	}
 	slices.SortStableFunc(out, func(a, b task) int { return a.Since.Compare(b.Since) })
 	return out
+}
+
+// task tells of an item that is leased.
+func (pr *project) task(wi *domain.WorkItem) task {
+	t := task{ref: refTo(wi), Who: pr.name(*wi.LeaseHolder), Since: wi.UpdatedAt}
+	if wi.LeaseExpiresAt != nil {
+		t.Until = *wi.LeaseExpiresAt
+	}
+	if a := wi.Running(); a != nil {
+		at, last := heard(wi, a)
+		t.Since, t.Heard, t.Last, t.Progress = a.StartedAt, last.Timestamp, last.Summary, int(last.Progress*100)
+		t.Quiet = pr.now.Sub(at) > 3*t.Until.Sub(pr.now)
+	}
+	return t
 }
 
 // needs lists what waits for a decision or has come to a stop, the longest
@@ -216,73 +219,77 @@ func (pr *project) needs() []need {
 	var out []need
 	items := pr.q.Items()
 	for i := range items {
-		wi := &items[i]
-		if pr.q.IsDone(wi) {
-			continue
-		}
-		at := refTo(wi)
-		// In what is to be typed, ID stands for the item.
-		add := func(what string, who domain.ActorID, when time.Time, text string, do ...string) {
-			for i := range do {
-				do[i] = "dits work " + strings.Replace(do[i], "ID", at.ID, 1)
-			}
-			out = append(out, need{at, what, pr.name(who), when, text, do})
-		}
-		asked := false
-		for _, r := range wi.Reviews {
-			if r.Verdict == "" {
-				asked = true
-				add("Review wanted", r.RequestedBy, r.RequestedAt, r.Scope, "review-complete ID --verdict approve", `review-complete ID --verdict request_changes --comment "…"`)
-			}
-		}
-		for _, e := range wi.Evals {
-			if e.Verdict == "" {
-				asked = true
-				since := e.Timestamp
-				if e.RequestedAt != nil {
-					since = *e.RequestedAt
-				}
-				add("Eval wanted", e.RequestedBy, since, e.Scope, "eval-complete ID --eval-id "+string(e.EvalID)+" --verdict pass", "eval-complete ID --eval-id "+string(e.EvalID)+` --verdict fail --summary "…"`)
-			}
-		}
-		for _, p := range wi.Plans {
-			if p.Status == domain.DecisionPending {
-				add("Plan to decide on", p.ProposedBy, p.ProposedAt, p.Summary, "plan-accept ID", `plan-reject ID --reason "…"`)
-			}
-		}
-		for _, h := range wi.Handoffs {
-			if h.Status == domain.DecisionPending {
-				add("Handoff to "+pr.name(h.To), h.From, h.OfferedAt, h.Context, "handoff-accept ID", `handoff-reject ID --reason "…"`)
-			}
-		}
-		if wi.LeaseHolder != nil {
-			continue
-		}
-		switch a := wi.Interrupted(); {
-		case wi.Blocked:
-			add("Blocked", "", wi.UpdatedAt, wi.BlockedReason, "unblock ID")
-			out[len(out)-1].Who = ""
-		case wi.FailedAttempt != nil:
-			for _, a := range wi.Attempts {
-				if a.AttemptID == *wi.FailedAttempt {
-					add("Failed for good", a.ActorID, wi.UpdatedAt, a.Summary, "reopen ID", "close ID")
-				}
-			}
-		case wi.CompletedAttempt != nil && !asked:
-			do := "close ID"
-			if pr.q.ApprovalsNeeded(wi) > 0 {
-				do = `review ID "what to check"`
-			}
-			for _, a := range wi.Attempts {
-				if a.AttemptID == *wi.CompletedAttempt {
-					add("Done, but not closed", a.ActorID, wi.UpdatedAt, a.Summary, do, "reopen ID")
-				}
-			}
-		case a != nil:
-			at, last := heard(wi, a)
-			add("Interrupted", a.ActorID, at, last.Summary, "lease ID")
-		}
+		out = append(out, pr.needsOf(&items[i])...)
 	}
 	slices.SortStableFunc(out, func(a, b need) int { return a.When.Compare(b.When) })
+	return out
+}
+
+func (pr *project) needsOf(wi *domain.WorkItem) (out []need) {
+	if pr.q.IsDone(wi) {
+		return nil
+	}
+	at := refTo(wi)
+	// In what is to be typed, ID stands for the item.
+	add := func(what string, who domain.ActorID, when time.Time, text string, do ...string) {
+		for i := range do {
+			do[i] = "dits work " + strings.Replace(do[i], "ID", at.ID, 1)
+		}
+		out = append(out, need{at, what, pr.name(who), when, text, do})
+	}
+	asked := false
+	for _, r := range wi.Reviews {
+		if r.Verdict == "" {
+			asked = true
+			add("Review wanted", r.RequestedBy, r.RequestedAt, r.Scope, "review-complete ID --verdict approve", `review-complete ID --verdict request_changes --comment "…"`)
+		}
+	}
+	for _, e := range wi.Evals {
+		if e.Verdict == "" {
+			asked = true
+			since := e.Timestamp
+			if e.RequestedAt != nil {
+				since = *e.RequestedAt
+			}
+			add("Eval wanted", e.RequestedBy, since, e.Scope, "eval-complete ID --eval-id "+string(e.EvalID)+" --verdict pass", "eval-complete ID --eval-id "+string(e.EvalID)+` --verdict fail --summary "…"`)
+		}
+	}
+	for _, p := range wi.Plans {
+		if p.Status == domain.DecisionPending {
+			add("Plan to decide on", p.ProposedBy, p.ProposedAt, p.Summary, "plan-accept ID", `plan-reject ID --reason "…"`)
+		}
+	}
+	for _, h := range wi.Handoffs {
+		if h.Status == domain.DecisionPending {
+			add("Handoff to "+pr.name(h.To), h.From, h.OfferedAt, h.Context, "handoff-accept ID", `handoff-reject ID --reason "…"`)
+		}
+	}
+	if wi.LeaseHolder != nil {
+		return out
+	}
+	switch a := wi.Interrupted(); {
+	case wi.Blocked:
+		add("Blocked", "", wi.UpdatedAt, wi.BlockedReason, "unblock ID")
+		out[len(out)-1].Who = ""
+	case wi.FailedAttempt != nil:
+		for _, a := range wi.Attempts {
+			if a.AttemptID == *wi.FailedAttempt {
+				add("Failed for good", a.ActorID, wi.UpdatedAt, a.Summary, "reopen ID", "close ID")
+			}
+		}
+	case wi.CompletedAttempt != nil && !asked:
+		do := "close ID"
+		if pr.q.ApprovalsNeeded(wi) > 0 {
+			do = `review ID "what to check"`
+		}
+		for _, a := range wi.Attempts {
+			if a.AttemptID == *wi.CompletedAttempt {
+				add("Done, but not closed", a.ActorID, wi.UpdatedAt, a.Summary, do, "reopen ID")
+			}
+		}
+	case a != nil:
+		at, last := heard(wi, a)
+		add("Interrupted", a.ActorID, at, last.Summary, "lease ID")
+	}
 	return out
 }

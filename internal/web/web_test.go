@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lenulus/dits/internal/blob"
 	"github.com/lenulus/dits/internal/domain"
 	"github.com/lenulus/dits/internal/store/sqlite"
 	"github.com/lenulus/dits/internal/web"
@@ -20,9 +22,10 @@ import (
 
 // project is a server's database that tests fill with events of any age.
 type project struct {
-	t    *testing.T
-	db   *sqlite.Store
-	last map[domain.WorkItemID]domain.EventID
+	t     *testing.T
+	db    *sqlite.Store
+	blobs blob.Store
+	last  map[domain.WorkItemID]domain.EventID
 }
 
 func newProject(t *testing.T) *project {
@@ -31,7 +34,9 @@ func newProject(t *testing.T) *project {
 	t.Cleanup(func() { db.Close() })
 	meta := domain.DefaultMetaConfig("SHOP")
 	require.NoError(t, db.SaveMeta(context.Background(), &meta))
-	return &project{t, db, map[domain.WorkItemID]domain.EventID{}}
+	blobs, err := blob.NewFSStore(t.TempDir())
+	require.NoError(t, err)
+	return &project{t, db, blobs, map[domain.WorkItemID]domain.EventID{}}
 }
 
 func (p *project) add(id, by string, ago time.Duration, kind domain.EventType, payload any) domain.EventID {
@@ -94,7 +99,7 @@ func (p *project) finish(id, by string, ago time.Duration, text string) {
 func (p *project) get(path string) *httptest.ResponseRecorder {
 	p.t.Helper()
 	r := chi.NewRouter()
-	web.New(p.db, slog.New(slog.DiscardHandler)).Routes(r)
+	web.New(p.db, p.blobs, slog.New(slog.DiscardHandler)).Routes(r)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	return w
@@ -107,6 +112,18 @@ func (p *project) text(path string) string {
 	require.Equal(p.t, 200, w.Code, w.Body.String())
 	body := regexp.MustCompile(`(?s)^.*<main`).ReplaceAllString(w.Body.String(), "<main")
 	return strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(body, " ")), " ")
+}
+
+func (p *project) attach(id, by string, ago time.Duration, name, kind, content string) string {
+	p.t.Helper()
+	hash, err := blob.ComputeHash(strings.NewReader(content))
+	require.NoError(p.t, err)
+	require.NoError(p.t, p.blobs.Put(context.Background(), hash, strings.NewReader(content)))
+	p.add(id, by, ago, domain.EventWorkArtifactAdded, domain.ArtifactAddedPayload{
+		ArtifactID: domain.ArtifactID("art_" + name), ContentHash: hash, Filename: name, MimeType: kind, SizeBytes: int64(len(content)),
+		ArtifactType: "report", SemanticRole: "final_output",
+	})
+	return hash
 }
 
 const hostile = `<script>alert(1)</script><img src=x onerror=alert(2)>`
@@ -133,6 +150,16 @@ func busyShop(t *testing.T) *project {
 	p.checkpoint("w6", "actor_cy", 80*time.Minute, "The query is written; the page is not", 0.5)
 	p.create("w7", "Choose how to store pictures", "", "", 2*day)
 	p.begin("w7", "actor_bo", 4*time.Hour)
+	p.add("w7", "actor_bo", 230*time.Minute, domain.EventWorkObservationRecorded, domain.ObservationRecordedPayload{Summary: "The largest picture today is 9 MB."})
+	timings := p.attach("w7", "actor_bo", 210*time.Minute, "timings.txt", "text/plain", "disk 4 ms\ndatabase 31 ms\n")
+	p.add("w7", "actor_bo", 205*time.Minute, domain.EventWorkFindingRecorded, domain.FindingRecordedPayload{
+		Statement: "Pictures load 8 times faster from disk than from the database.", Confidence: 0.9, EvidenceRefs: []string{timings},
+		ProducedBy: &domain.ProducedBy{ActorID: "actor_bo", Tool: "benchmark"},
+	})
+	p.add("w7", "actor_bo", 200*time.Minute, domain.EventWorkDecisionRecorded, domain.DecisionRecordedPayload{
+		Decision: "Keep pictures as files.", Rationale: "Faster, and backups stay small.", Alternatives: []string{"in the database", "with a hosting service"},
+	})
+	p.add("w7", "actor_ada", 190*time.Minute, domain.EventWorkCommented, domain.CommentPayload{Body: "Please think of backups too.\nThey run every night."})
 	p.finish("w7", "actor_bo", 3*time.Hour, "Files on disk, named by their hash.")
 	p.add("w7", "actor_bo", 3*time.Hour, domain.EventWorkReviewRequested, domain.ReviewRequestedPayload{ReviewID: "rev_1", Scope: "Is this fine for 50,000 pictures?"})
 	p.create("w8", "Write the opening hours page", "", "", 26*time.Hour)
@@ -196,7 +223,9 @@ func TestItemsCanBeSearched(t *testing.T) {
 // What agents write is only ever text.
 func TestTextIsEscaped(t *testing.T) {
 	p := busyShop(t)
-	for _, path := range []string{"/", "/items", "/items?q=" + "%3Cscript%3Ealert(1)%3C/script%3E"} {
+	p.add("w10", "actor_bo", 0, domain.EventWorkCommented, domain.CommentPayload{Body: hostile})
+	p.add("w10", "actor_bo", 0, domain.EventWorkBlocked, domain.BlockedPayload{Reason: hostile})
+	for _, path := range []string{"/", "/work/SHOP-10", "/items", "/items?q=" + "%3Cscript%3Ealert(1)%3C/script%3E"} {
 		w := p.get(path)
 		assert.Contains(t, w.Body.String(), "&lt;script&gt;alert(1)", path)
 		assert.NotContains(t, w.Body.String(), "<script>alert", path)
@@ -214,4 +243,83 @@ func TestStaticFiles(t *testing.T) {
 		assert.Equal(t, 200, w.Code, path)
 		assert.Contains(t, w.Header().Get("Content-Type"), kind)
 	}
+}
+
+func TestItemPage(t *testing.T) {
+	p := busyShop(t)
+	text := p.text("/work/SHOP-7")
+	assert.Equal(t, text, p.text("/work/w7"), "by its internal ID")
+	assert.Equal(t, text, p.text("/work/shop-7"), "whatever the case")
+
+	assert.True(t, strings.HasPrefix(text, "SHOP-7 Choose how to store pictures completed, not closed Needs a person Review wanted"), text)
+	assert.Contains(t, text, "Conclusions Pictures load 8 times faster from disk than from the database. 90% sure · shown by timings.txt")
+	assert.Contains(t, text, "Files timings.txt report, final output · 25 bytes · actor_bo")
+	_, history, _ := strings.Cut(text, "History")
+	want := []string{
+		"asked for a review 3 h ago Is this fine", "finished the work", "actor_ada commented 3 h ago Please think of backups too.",
+		"decided 3 h ago Keep pictures as files. Because: Faster, and backups stay small. Instead of: in the database; with a hosting service",
+		"concluded (90%) 3 h ago with benchmark", "attached timings.txt", "noticed", "started work", "leased this for 30 min", "actor_ada created this",
+	}
+	at := 0
+	for _, w := range want {
+		i := strings.Index(history[at:], w)
+		require.GreaterOrEqual(t, i, 0, "%s, after %s", w, history[:at])
+		at += i
+	}
+
+	text = p.text("/work/SHOP-2")
+	assert.Contains(t, text, "In progress actor_bo Payment form works")
+	assert.Contains(t, text, "Related items depends on SHOP-1 Set up the database (closed) depended on by SHOP-3 Email a receipt (open)")
+}
+
+func TestMissingItem(t *testing.T) {
+	w := newProject(t).get("/work/SHOP-99")
+	assert.Equal(t, 404, w.Code)
+	assert.Contains(t, w.Body.String(), "There is no item SHOP-99 here")
+	assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
+}
+
+// A page or a picture with scripts must not run as one of the server's own.
+func TestAttachedFiles(t *testing.T) {
+	p := newProject(t)
+	p.create("w1", "Item", "", "", time.Hour)
+	for _, f := range []struct{ name, given, sent, how string }{
+		{"a.html", "text/html", "text/plain; charset=utf-8", "inline"},
+		{"a.svg", "image/svg+xml", "application/octet-stream", "attachment"},
+		{"a.png", "image/png", "image/png", "inline"},
+		{"a.json", "application/json", "text/plain; charset=utf-8", "inline"},
+		{"a.bin", "", "application/octet-stream", "attachment"},
+		{"a.pdf", "application/pdf", "application/octet-stream", "attachment"},
+	} {
+		p.attach("w1", "actor_bo", 0, f.name, f.given, hostile+f.name)
+		w := p.get("/work/SHOP-1/files/art_" + f.name)
+		assert.Equal(t, 200, w.Code, f.name)
+		assert.Equal(t, hostile+f.name, w.Body.String())
+		assert.Equal(t, f.sent, w.Header().Get("Content-Type"), f.name)
+		assert.Equal(t, f.how+"; filename="+f.name, w.Header().Get("Content-Disposition"))
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+		assert.Contains(t, w.Header().Get("Content-Security-Policy"), "default-src 'none'")
+	}
+	assert.Equal(t, 404, p.get("/work/SHOP-1/files/art_other").Code)
+}
+
+// The history has words for every kind of event, and shows others as they are.
+func TestEveryEventHasWords(t *testing.T) {
+	src, err := os.ReadFile("../domain/event.go")
+	require.NoError(t, err)
+	kinds := regexp.MustCompile(`EventType = "([^"]+)"`).FindAllStringSubmatch(string(src), -1)
+	require.Greater(t, len(kinds), 40)
+	p := newProject(t)
+	p.create("w1", "Item", "", "", time.Hour)
+	for _, k := range kinds {
+		if k[1] != "work.created" {
+			evt := domain.Event{ID: domain.NewEventID(), WorkItemID: "w1", Type: domain.EventType(k[1]), ActorID: "actor_bo", Timestamp: time.Now(), Payload: []byte(`{"unread":"payload"}`)}
+			require.NoError(t, p.db.AppendEvents(context.Background(), []domain.Event{evt}))
+		}
+	}
+	assert.NotContains(t, p.text("/work/w1"), "unread")
+
+	evt := domain.Event{ID: domain.NewEventID(), WorkItemID: "w1", Type: "work.sung_about", ActorID: "actor_bo", Timestamp: time.Now(), Payload: []byte(`{"song":"la"}`)}
+	require.NoError(t, p.db.AppendEvents(context.Background(), []domain.Event{evt}))
+	assert.Contains(t, p.text("/work/w1"), "sung about just now {&#34;song&#34;:&#34;la&#34;}")
 }

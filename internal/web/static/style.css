@@ -74,7 +74,8 @@ section h2:not(:first-child) { margin-top: 2rem; }
 .needs { background: var(--alert-sheet); border: 1px solid var(--alert-line); border-radius: 6px; padding: 1rem 1.25rem; }
 .needs li + li { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--alert-line); }
 .needs strong { color: var(--alert); }
-.do { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; vertical-align: bottom; margin-top: .375rem; padding: .125rem .5rem; background: var(--sheet); border: 1px solid var(--alert-line); border-radius: 4px; user-select: all; }
+.do { display: inline-block; max-width: 100%; margin-top: .375rem; padding: .125rem .5rem; background: var(--sheet); border: 1px solid var(--alert-line); border-radius: 4px; user-select: all; }
+.do span { white-space: nowrap; } /* a break inside --verdict is hard to read */
 
 .tasks, .rows { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; }
 .tasks li, .rows li { padding: .75rem 1.25rem; }
@@ -112,3 +113,23 @@ td:first-child { min-width: 20rem; }
   .tasks li { grid-template-columns: 1fr; }
   .times span { display: inline-block; margin-right: 1rem; }
 }
+
+.back { margin-bottom: .5rem; }
+h1 .id { display: block; font-size: 1rem; font-weight: 400; color: var(--soft); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1.25rem; margin: 1rem 0 0; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; }
+.prose { white-space: pre-wrap; max-width: 75ch; margin-top: 1.25rem; }
+.gone { text-decoration: line-through; color: var(--soft); }
+
+.history { border-left: 2px solid var(--line); margin-left: .375rem; }
+.history li { position: relative; padding: 0 0 1rem 1.25rem; }
+.history li::before { content: ""; position: absolute; left: -.4375rem; top: .45rem; width: .75rem; height: .75rem; border-radius: 50%; background: var(--soft); border: 2px solid var(--paper); }
+.history .ok::before { background: var(--ok); }
+.history .stop::before { background: var(--alert); }
+.history .busy::before { background: var(--link); }
+.history .minor { color: var(--soft); font-size: .9375rem; }
+.history .minor::before { width: .5rem; height: .5rem; left: -.3125rem; top: .5rem; }
+.history b { font-weight: 550; }
+.history time, .history .with { color: var(--soft); font-size: .9375rem; }
+.history .text { white-space: pre-wrap; max-width: 75ch; }

@@ -9,6 +9,8 @@
 - **Next:** what can be picked up, most important first, and below it what waits for other items.
 - **Finished lately:** what was done, by whom.
 
+**An item's page** opens from its title. It shows what the item is about, what it needs, how it relates to others, its files, and its whole history, the latest first. Text and pictures open in the browser; other files are saved.
+
 **All items** lists everything and can be searched.
 
 The pages keep themselves up to date. They show only what has reached the server: what someone did without syncing is not there yet.

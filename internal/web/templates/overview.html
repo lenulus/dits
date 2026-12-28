@@ -17,10 +17,10 @@
   <ul>
   {{range .Needs}}
     <li>
-      <p class="what"><strong>{{.What}}</strong>{{if .Who}} · {{.Who}}{{end}} · {{when .When}}</p>
+      {{template "need" .}}
       {{template "item" .}}
       {{with lead .Text}}<p class="text">{{.}}</p>{{end}}
-      {{range .Do}}<code class="do">{{.}}</code> {{end}}
+      {{template "do" .Do}}
     </li>
   {{end}}
   </ul>
@@ -37,13 +37,9 @@
       <div>
         {{template "item" .}}
         {{with lead .Last}}<p class="text">{{.}}</p>{{end}}
-        {{if .Progress}}<progress max="100" value="{{.Progress}}" aria-label="Progress">{{.Progress}}%</progress>{{end}}
+        {{template "progress" .Progress}}
       </div>
-      <p class="times">
-        {{if .Heard.IsZero}}<span>No word yet</span>{{else}}<span>Last heard {{when .Heard}}</span>{{end}}
-        <span>Started {{when .Since}}</span>
-        <span>Lease ends in {{left .Until}}</span>
-      </p>
+      {{template "times" .}}
     </li>
   {{end}}
   </ul>

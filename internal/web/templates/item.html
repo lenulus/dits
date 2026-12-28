@@ -1,0 +1,72 @@
+{{define "page"}}
+<h1><span class="id">{{.ID}}</span> {{.Title}}</h1>
+<p>{{template "state" .State}}</p>
+
+{{if .Needs}}
+<section class="needs" aria-labelledby="needs">
+  <h2 id="needs">Needs a person</h2>
+  <ul>{{range .Needs}}
+    <li>{{template "need" .}}
+      {{with .Text}}<p class="text">{{.}}</p>{{end}}
+      {{template "do" .Do}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+{{with .Working}}
+<section aria-labelledby="working">
+  <h2 id="working">In progress</h2>
+  <ul class="tasks"><li{{if .Quiet}} class="quiet"{{end}}>
+    <p class="who">{{.Who}}</p>
+    <div>{{with .Last}}<p class="text">{{.}}</p>{{end}}{{template "progress" .Progress}}</div>
+    {{template "times" .}}
+  </li></ul>
+</section>
+{{end}}
+
+{{with .Body}}<p class="prose">{{.}}</p>{{end}}
+<dl class="facts">
+  <dt>Kind</dt><dd>{{.Kind}}</dd>
+  <dt>Priority</dt><dd>{{.Priority}}</dd>
+  <dt>Created</dt><dd>{{when .Created}} by {{.By}}</dd>
+  {{with .Assigned}}<dt>Assigned to</dt><dd>{{range $i, $a := .}}{{if $i}}, {{end}}{{$a}}{{end}}</dd>{{end}}
+  {{with .Labels}}<dt>Labels</dt><dd>{{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}</dd>{{end}}
+</dl>
+
+{{with .Related}}
+<section aria-labelledby="related">
+  <h2 id="related">Related items</h2>
+  <ul class="rows">{{range .}}
+    <li><span class="state">{{.What}}</span> {{if .To.URL}}{{template "item" .To}} <span class="state">({{.Note}})</span>{{else}}<span class="id">{{.To.ID}}</span>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+{{with .Findings}}
+<section aria-labelledby="findings">
+  <h2 id="findings">Conclusions</h2>
+  <ul class="rows">{{range .}}
+    <li><p class="text{{if .Retracted}} gone{{end}}">{{.Text}}</p>
+      <p class="what">{{if .Retracted}}Taken back{{else}}{{.Confidence}}% sure{{end}}{{with .Evidence}} · shown by {{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}{{end}}</p></li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+{{with .Files}}
+<section aria-labelledby="files">
+  <h2 id="files">Files</h2>
+  <ul class="rows">{{range .}}
+    <li><a href="{{.URL}}">{{.Name}}</a>
+      <p class="what">{{with .What}}{{.}} · {{end}}{{.Size}} · {{.By}} · {{when .Added}}</p></li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+<section aria-labelledby="history">
+  <h2 id="history">History</h2>
+  <ol class="history" reversed>{{range .History}}
+    <li class="{{.Tone}}{{if .Minor}} minor{{end}}"><b>{{.Who}}</b> {{.What}} {{when .When}}{{with .With}} <span class="with">with {{.}}</span>{{end}}
+      {{with .Text}}<p class="text">{{.}}</p>{{end}}</li>{{end}}
+  </ol>
+</section>
+{{end}}

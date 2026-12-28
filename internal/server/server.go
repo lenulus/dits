@@ -72,7 +72,7 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 	})
 
 	// Pages for people
-	web.New(db, logger).Routes(r)
+	web.New(db, blobs, logger).Routes(r)
 
 	s.router = r
 	return s

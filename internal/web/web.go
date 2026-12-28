@@ -13,10 +13,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lenulus/dits/internal/blob"
 	"github.com/lenulus/dits/internal/domain"
 	"github.com/lenulus/dits/internal/store"
 )
@@ -27,10 +29,13 @@ var files embed.FS
 // Pages serves the pages for people.
 type Pages struct {
 	db     store.DB
+	blobs  blob.Store
 	logger *slog.Logger
 }
 
-func New(db store.DB, logger *slog.Logger) *Pages { return &Pages{db: db, logger: logger} }
+func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Pages {
+	return &Pages{db, blobs, logger}
+}
 
 // Routes adds the pages to a router.
 func (p *Pages) Routes(r chi.Router) {
@@ -42,6 +47,8 @@ func (p *Pages) Routes(r chi.Router) {
 		r.Use(safeHeaders)
 		r.Get("/", p.overview)
 		r.Get("/items", p.items)
+		r.Get("/work/{id}", p.item)
+		r.Get("/work/{id}/files/{file}", p.file)
 		r.Handle("/static/*", http.StripPrefix("/static/", http.FileServerFS(static)))
 	})
 }
@@ -61,11 +68,11 @@ func safeHeaders(next http.Handler) http.Handler {
 
 var templates = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for _, name := range []string{"overview", "items"} {
+	for _, name := range []string{"overview", "items", "item", "missing"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(template.FuncMap{
 			"when": func(t time.Time) template.HTML { return "" }, // replaced for each page
 			"left": func(t time.Time) string { return "" },
-			"lead": lead,
+			"lead": lead, "words": strings.Fields,
 		}).ParseFS(files, "templates/layout.html", "templates/parts.html", "templates/"+name+".html"))
 	}
 	return out
@@ -157,6 +164,21 @@ func span(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func size(bytes int64) string {
+	switch {
+	case bytes < 1000:
+		return fmt.Sprintf("%d bytes", bytes)
+	case bytes < 1000*1000:
+		return fmt.Sprintf("%.0f kB", float64(bytes)/1000)
+	}
+	return fmt.Sprintf("%.1f MB", float64(bytes)/1e6)
+}
+
+// words turns a name such as depends_on into words.
+func words(name string) string { return strings.ReplaceAll(name, "_", " ") }
 
 // lead is the start of a text, for lists.
 func lead(text string) string {

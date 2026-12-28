@@ -3,3 +3,17 @@
 {{define "item"}}<a class="item" href="{{.URL}}"><span class="id">{{.ID}}</span> {{.Title}}</a>{{end}}
 
 {{define "urgency"}}{{if or (eq . "critical") (eq . "high")}} <span class="urgency">{{.}}</span>{{end}}{{end}}
+
+{{define "need"}}<p class="what"><strong>{{.What}}</strong>{{if .Who}} · {{.Who}}{{end}} · {{when .When}}</p>{{end}}
+
+{{define "do"}}{{range .}}<code class="do">{{range words .}}<span>{{.}}</span> {{end}}</code> {{end}}{{end}}
+
+{{define "progress"}}{{if .}}<progress max="100" value="{{.}}" aria-label="Progress">{{.}}%</progress>{{end}}{{end}}
+
+{{define "times"}}
+<p class="times">
+  {{if .Heard.IsZero}}<span>No word yet</span>{{else}}<span>Last heard {{when .Heard}}</span>{{end}}
+  <span>Started {{when .Since}}</span>
+  <span>Lease ends in {{left .Until}}</span>
+</p>
+{{end}}
