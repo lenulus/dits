@@ -24,6 +24,7 @@ With `--kind`, 3 and 4 are about that kind only. An item that is done but still 
 Any number of commands can run at once; writes wait for each other. To keep agents apart, each needs an identity:
 
 - `--as <name>` on every command, or the environment variable `DITS_AGENT`, makes a command act as that agent. The first use creates its identity and gives it that name; if whoever ran `dits init` has that name, it means them. `dits-mcp` takes `--as` and `DITS_AGENT` too.
+- `--model <name>`, or the environment variable `DITS_MODEL`, says which model the agent runs on. It is kept with the comments, observations, findings, plans, evals and files that the agent adds. `dits-mcp` takes both too.
 - In a linked git worktree, commands use the project of the main worktree, as an agent named after the directory, unless told otherwise.
 - Else commands act as whoever ran `dits init`.
 
@@ -182,12 +183,12 @@ Relation type is validated against meta config. Default types: `blocks`, `blocke
 ### dits work attach / download / detach
 
 ```
-dits work attach <id> <file-path>
+dits work attach <id> <file-path> [--type <type>] [--role <role>] [--tool <name>]
 dits work download <id> [<file or artifact ID>] [--output <file or directory>]
 dits work detach <id> <artifact-id>
 ```
 
-Computes SHA256 hash, stores blob locally, creates `artifact_added` event. Max file size: 50MB.
+Computes SHA256 hash, stores blob locally, creates `artifact_added` event. Max file size: 50MB. `--type` is one of the project's artifact types (`dits meta show`), `--role` is evidence, proposal, intermediate_output, final_output, review_input or debug_trace, and `--tool` names what made the file.
 
 ---
 
@@ -291,10 +292,11 @@ Records an observation (unstructured note about something noticed).
 ### dits work finding
 
 ```
-dits work finding <id> <statement> [--confidence <float>]
+dits work finding <id> <statement> [--confidence <float>] [--evidence <file or artifact ID>,...]
+dits work finding-retract <id> --reason <text> [--finding-id <id>]
 ```
 
-Records a structured finding (epistemic assertion). Confidence is 0.0 - 1.0, default 0.5.
+Records a structured finding (epistemic assertion). Confidence is 0.0 - 1.0, default 0.5. `--evidence` names files attached to the item that show it. `finding-retract` takes a finding back; it stays in the history, marked as retracted. Its ID, from `dits work show`, can be left out if there is only one.
 
 ### dits work plan
 
@@ -357,10 +359,10 @@ Requests a machine evaluation. Subject ref can be a content hash, work item ID, 
 ### dits work eval-complete
 
 ```
-dits work eval-complete <id> --eval-id <id> --verdict <pass|fail|partial> [--subject <ref>] [--subject-kind <kind>] [--rubric-ref <ref>] [--summary <text>] [--metrics <json>] [--metrics-file <path>]
+dits work eval-complete <id> --verdict <pass|fail|partial> [--eval-id <id>] [--subject <ref>] [--subject-kind <kind>] [--rubric-ref <ref>] [--summary <text>] [--metrics <json>] [--metrics-file <path>]
 ```
 
-Completes an eval with a machine-generated verdict. Metrics can be inline JSON or a file path.
+Completes an eval with a machine-generated verdict. Metrics can be inline JSON or a file path. The ID can be left out if only one eval is pending, and the subject and rubric are those of the request unless given.
 
 ### dits work retain
 

@@ -371,10 +371,35 @@ var workFindingCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Finding(ctx, wi.ID, statement, confidence); err != nil {
+		evidence, _ := cmd.Flags().GetStringSlice("evidence")
+		if _, err := w.Finding(ctx, wi.ID, statement, confidence, evidence...); err != nil {
 			return err
 		}
 		return report(cmd, wi, nil, "Finding [%.0f%%]: %s\n", confidence*100, statement)
+	},
+}
+
+var workFindingRetractCmd = &cobra.Command{
+	Use:   "finding-retract <id>",
+	Short: "Take back a finding that turned out to be wrong",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		finding, _ := cmd.Flags().GetString("finding-id")
+		reason, _ := cmd.Flags().GetString("reason")
+		w, err := openWorkOps()
+		if err != nil {
+			return err
+		}
+		defer w.Shutdown()
+		ctx := context.Background()
+		wi, err := w.ResolveWorkItem(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		if _, err := w.RetractFinding(ctx, wi.ID, finding, reason); err != nil {
+			return err
+		}
+		return report(cmd, wi, nil, "Retracted a finding on %s: %s\n", workItemDisplayID(wi), reason)
 	},
 }
 
@@ -605,6 +630,7 @@ func init() {
 	workCmd.AddCommand(workUnblockCmd)
 	workCmd.AddCommand(workObserveCmd)
 	workCmd.AddCommand(workFindingCmd)
+	workCmd.AddCommand(workFindingRetractCmd)
 	workCmd.AddCommand(workPlanCmd)
 	workCmd.AddCommand(workHandoffCmd)
 	workCmd.AddCommand(workReviewCmd)
@@ -637,7 +663,12 @@ func init() {
 
 	workFindingCmd.Flags().StringP("statement", "s", "", "Finding statement (required)")
 	workFindingCmd.Flags().Float64P("confidence", "c", 0.5, "Confidence (0.0 - 1.0)")
+	workFindingCmd.Flags().StringSlice("evidence", nil, "Attached files that show it, by name or artifact ID")
 	workFindingCmd.MarkFlagRequired("statement")
+
+	workFindingRetractCmd.Flags().String("finding-id", "", "ID from 'dits work show'; can be left out if there is only one")
+	workFindingRetractCmd.Flags().StringP("reason", "r", "", "Why it is wrong (required)")
+	workFindingRetractCmd.MarkFlagRequired("reason")
 
 	workPlanCmd.Flags().StringP("summary", "s", "", "Plan summary (required)")
 	workPlanCmd.Flags().String("plan", "", "Plan text (required)")

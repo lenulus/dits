@@ -25,11 +25,14 @@ Write: `dits_work_observe`, `dits_work_finding`, `dits_work_attach`,
    observations atomic — one fact per call. This is the investigation's
    audit log.
 3. **Attach raw data.** Logs, command output, screenshots — via
-   `dits_work_attach`. Every finding should cite an artifact.
+   `dits_work_attach`, with `role="evidence"` and a `type` such as
+   `log`. Every finding should cite an artifact.
 4. **State findings.** Once you've gathered enough evidence, call
    `dits_work_finding id=<ID> statement="..." confidence=0.85` for each
    conclusion. Use low confidence (0.3-0.5) for hypotheses and high
-   confidence (0.9+) only when the evidence is direct.
+   confidence (0.9+) only when the evidence is direct. Name the files
+   that show it in `evidence`. If a finding turns out to be wrong, call
+   it again with `retract=<its EventID>` and why.
 5. **Hand off or close.** If execution work is needed, create a new
    execution work item and `dits_work_link` it as `depends_on` this
    investigation; then `dits_work_handoff` to the appropriate actor.

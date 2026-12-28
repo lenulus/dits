@@ -24,6 +24,7 @@ func main() { os.Exit(run()) }
 func run() int {
 	project := flag.String("project", "", "path to a DITS project directory (containing or inside a .dits/). Defaults to cwd discovery.")
 	agent := flag.String("as", "", "agent name to act as, where several agents share the project. Defaults to $DITS_AGENT, then to the git worktree's name.")
+	model := flag.String("model", "", "model that the agent runs on, kept with what it writes. Defaults to $DITS_MODEL.")
 	logLevel := flag.String("log-level", "info", "log level: error, warn, info, debug, trace")
 	logFormat := flag.String("log-format", "json", "log format: text or json")
 	logFile := flag.String("log-file", "", "log file path; defaults to $XDG_STATE_HOME/dits/mcp.log. Use '-' for stderr.")
@@ -65,7 +66,7 @@ func run() int {
 		"log_file", sinkPath,
 	)
 
-	if err := ditsmcp.Serve(ditsmcp.Config{ProjectRoot: *project, Agent: *agent, Logger: logger}); err != nil {
+	if err := ditsmcp.Serve(ditsmcp.Config{ProjectRoot: *project, Agent: *agent, Model: *model, Logger: logger}); err != nil {
 		logger.Error("mcp_server_exit", "err", err)
 		fmt.Fprintln(os.Stderr, "dits-mcp:", err)
 		return 1

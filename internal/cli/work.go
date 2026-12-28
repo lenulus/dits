@@ -36,7 +36,7 @@ In scripts: ready and lease --next end with exit status 3 if nothing is free yet
 // --- Helpers ---
 
 func openWorkOps() (*workops.WorkOps, error) {
-	w, err := workops.Open(workops.Options{Agent: flagAgent})
+	w, err := workops.Open(workops.Options{Agent: flagAgent, Model: flagModel})
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +370,10 @@ var workShowCmd = &cobra.Command{
 				if t == "" {
 					t = "-"
 				}
-				fmt.Printf("  %s  %-8s  %s  (%d bytes)  %s\n", a.ID, t, a.Filename, a.SizeBytes, a.ContentHash)
+				if a.SemanticRole != "" {
+					t += ", " + a.SemanticRole
+				}
+				fmt.Printf("  %s  %-8s  %s  (%d bytes)  %s%s\n", a.ID, t, a.Filename, a.SizeBytes, a.ContentHash, origin(a.ProducedBy))
 			}
 		}
 		if len(wi.Attempts) > 0 {
@@ -395,7 +398,7 @@ var workShowCmd = &cobra.Command{
 		if len(wi.Observations) > 0 {
 			fmt.Printf("\n--- Observations (%d) ---\n", len(wi.Observations))
 			for _, obs := range wi.Observations {
-				fmt.Printf("  [%s] %s\n", obs.Timestamp.Format(time.RFC3339), obs.Summary)
+				fmt.Printf("  [%s] %s%s\n", obs.Timestamp.Format(time.RFC3339), obs.Summary, origin(obs.ProducedBy))
 			}
 		}
 		if len(wi.Findings) > 0 {
@@ -405,7 +408,15 @@ var workShowCmd = &cobra.Command{
 				if f.Retracted {
 					retracted = " [RETRACTED]"
 				}
-				fmt.Printf("  [%.0f%%] %s%s\n", f.Confidence*100, f.Statement, retracted)
+				fmt.Printf("  [%.0f%%] %s%s%s  %s\n", f.Confidence*100, f.Statement, retracted, origin(f.ProducedBy), f.EventID)
+				for _, ref := range f.EvidenceRefs {
+					for _, a := range wi.Artifacts {
+						if a.ContentHash == ref {
+							ref = a.Filename
+						}
+					}
+					fmt.Printf("      Evidence: %s\n", ref)
+				}
 			}
 		}
 		if len(wi.Outcomes) > 0 || wi.RetainedOutcomeRef != nil {
@@ -425,7 +436,7 @@ var workShowCmd = &cobra.Command{
 		if len(wi.Comments) > 0 {
 			fmt.Printf("\n--- Comments (%d) ---\n", len(wi.Comments))
 			for _, c := range wi.Comments {
-				fmt.Printf("\n[%s] %s:\n%s\n", c.Timestamp.Format(time.RFC3339), who.Show(c.ActorID), c.Body)
+				fmt.Printf("\n[%s] %s%s:\n%s\n", c.Timestamp.Format(time.RFC3339), who.Show(c.ActorID), origin(c.ProducedBy), c.Body)
 			}
 		}
 
@@ -725,7 +736,11 @@ var workAttachCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		res, err := w.Attach(ctx, wi.ID, args[1])
+		var o workops.AttachOptions
+		o.Type, _ = cmd.Flags().GetString("type")
+		o.Role, _ = cmd.Flags().GetString("role")
+		o.Tool, _ = cmd.Flags().GetString("tool")
+		res, err := w.Attach(ctx, wi.ID, args[1], o)
 		if err != nil {
 			return err
 		}
@@ -794,6 +809,10 @@ func init() {
 	workListCmd.Flags().StringP("kind", "k", "", "Filter by kind")
 	workListCmd.Flags().BoolP("all", "a", false, "Include closed")
 
+	workAttachCmd.Flags().String("type", "", "What it is: log, patch, screenshot, report, json_output, trace, plan or model_response, unless the project defines others")
+	workAttachCmd.Flags().String("role", "", "What it is for: "+strings.Join(domain.SemanticRoles, ", "))
+	workAttachCmd.Flags().String("tool", "", "Tool that made it")
+
 	workCommentCmd.Flags().StringP("body", "b", "", "Comment body (required)")
 	workCommentCmd.MarkFlagRequired("body")
 	takesText(workCommentCmd, "body")
@@ -833,4 +852,21 @@ var workDownloadCmd = &cobra.Command{
 func init() {
 	workDownloadCmd.Flags().StringP("output", "o", "", "File or directory to save to (default: the current directory)")
 	workCmd.AddCommand(workDownloadCmd)
+}
+
+// origin says which model or tool made something, if that is known.
+func origin(p *domain.ProducedBy) string {
+	if p == nil {
+		return ""
+	}
+	var by []string
+	for _, s := range []string{p.Model, p.Tool} {
+		if s != "" {
+			by = append(by, s)
+		}
+	}
+	if len(by) == 0 {
+		return ""
+	}
+	return " (made with " + strings.Join(by, ", ") + ")"
 }

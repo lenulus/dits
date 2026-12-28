@@ -63,7 +63,7 @@ func redactedArgs(args map[string]any) map[string]any {
 // The configured logger is attached so workops emits its own structured
 // lines (event-appended, sync warnings, etc.) under the same sink.
 func openOps(cfg Config) (*workops.WorkOps, error) {
-	w, err := workops.Open(workops.Options{Dir: cfg.ProjectRoot, Agent: cfg.Agent})
+	w, err := workops.Open(workops.Options{Dir: cfg.ProjectRoot, Agent: cfg.Agent, Model: cfg.Model})
 	if err != nil {
 		return nil, err
 	}
@@ -597,16 +597,26 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_work_finding",
-		mcp.WithDescription("Record an investigation finding with a confidence score."),
+		mcp.WithDescription("Record an investigation finding with a confidence score, or take one back."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("statement", mcp.Description("What you conclude"), mcp.Required()),
+		mcp.WithString("statement", mcp.Description("What you conclude; or, with retract, why the finding is wrong"), mcp.Required()),
+		mcp.WithArray("evidence", mcp.WithStringItems(), mcp.Description("Attached files that show it, by name or artifact ID")),
+		mcp.WithString("retract", mcp.Description("EventID of a finding to take back")),
 		mcp.WithNumber("confidence", mcp.Description("How sure you are, from 0 to 1"), mcp.DefaultNumber(0.5)),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		wi, err := w.Finding(ctx, id, req.GetString("statement", ""), req.GetFloat("confidence", 0.5))
+		statement := req.GetString("statement", "")
+		if finding := req.GetString("retract", ""); finding != "" {
+			wi, err := w.RetractFinding(ctx, id, finding, statement)
+			if err != nil {
+				return errResult(err)
+			}
+			return jsonResult(wi)
+		}
+		wi, err := w.Finding(ctx, id, statement, req.GetFloat("confidence", 0.5), req.GetStringSlice("evidence", nil)...)
 		if err != nil {
 			return errResult(err)
 		}
@@ -617,12 +627,17 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithDescription("Attach a local file as an artifact to a work item."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("path", mcp.Description("Absolute or relative path to the file"), mcp.Required()),
+		mcp.WithString("type", mcp.Description("What it is, from the artifact types in dits_meta_show, e.g. log, patch, report")),
+		mcp.WithString("role", mcp.Description("What it is for"), mcp.Enum(domain.SemanticRoles...)),
+		mcp.WithString("tool", mcp.Description("Tool that made it")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		res, err := w.Attach(ctx, id, req.GetString("path", ""))
+		res, err := w.Attach(ctx, id, req.GetString("path", ""), workops.AttachOptions{
+			Type: req.GetString("type", ""), Role: req.GetString("role", ""), Tool: req.GetString("tool", ""),
+		})
 		if err != nil {
 			return errResult(err)
 		}

@@ -29,6 +29,10 @@ type Config struct {
 	// $DITS_AGENT or the git worktree decides, else the project's owner acts.
 	Agent string
 
+	// Model is what the agent runs on, kept with what it writes. If empty,
+	// $DITS_MODEL is used.
+	Model string
+
 	// Logger receives structured operational logs (one INFO line per tool
 	// call by default; DEBUG/TRACE for redacted/full request payloads).
 	// Defaults to a no-op logger when nil.

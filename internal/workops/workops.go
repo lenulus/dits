@@ -43,6 +43,7 @@ type WorkOps struct {
 	// AcceptForged makes Sync take events with an invalid signature too.
 	AcceptForged bool
 	logger       *slog.Logger
+	model        string // see Options
 }
 
 // Logger returns the configured logger, never nil.
@@ -64,6 +65,7 @@ func (w *WorkOps) SetLogger(l *slog.Logger) {
 type Options struct {
 	Dir   string // where to look for the project; default: the current directory
 	Agent string // default: $DITS_AGENT, else the git worktree, else the project's owner
+	Model string // the model the agent runs on, for the record; default: $DITS_MODEL
 }
 
 // Open finds the project and opens it. Callers must defer w.Shutdown().
@@ -83,6 +85,7 @@ func Open(o Options) (*WorkOps, error) {
 	if err != nil {
 		return nil, err
 	}
+	w.model = cmp.Or(o.Model, os.Getenv(ModelEnv))
 	if agent := cmp.Or(o.Agent, os.Getenv(project.AgentEnv), worktree); agent != "" {
 		if err := w.useAgent(ctx, agent); err != nil {
 			w.Shutdown()
@@ -124,8 +127,12 @@ func (w *WorkOps) LoadMeta(ctx context.Context) (*domain.MetaConfig, error) {
 	return meta, nil
 }
 
-// SignEvent signs the event in place if the project has a private key.
+// SignEvent adds where the event comes from, and signs it if the project has a
+// private key.
 func (w *WorkOps) SignEvent(e *domain.Event) error {
+	if e.EmittedBy == nil {
+		e.EmittedBy = w.emittedBy()
+	}
 	if k := w.Proj.PrivKey(); k != nil {
 		return crypto.SignEvent(e, w.Proj.Config.ProjectKey, k)
 	}
@@ -577,7 +584,7 @@ func (w *WorkOps) Comment(ctx context.Context, id domain.WorkItemID, body string
 	if body == "" {
 		return nil, fmt.Errorf("body is required")
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkCommented, domain.CommentPayload{Body: body}, false)
+	return w.simpleEvent(ctx, id, domain.EventWorkCommented, domain.CommentPayload{Body: body, ProducedBy: w.producedBy("")}, false)
 }
 
 // Close ends an item's lifecycle. Any kind can be closed, but if the kind's
@@ -690,7 +697,17 @@ type AttachResult struct {
 	Hash       string
 }
 
-func (w *WorkOps) Attach(ctx context.Context, id domain.WorkItemID, filePath string) (*AttachResult, error) {
+// AttachOptions say more about a file. All can be empty.
+type AttachOptions struct {
+	Type string // one of the project's artifact types
+	Role string // what it is for: one of domain.SemanticRoles
+	Tool string // what made it
+}
+
+func (w *WorkOps) Attach(ctx context.Context, id domain.WorkItemID, filePath string, o AttachOptions) (*AttachResult, error) {
+	if err := checkRole(o.Role); err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("file not found: %w", err)
@@ -718,7 +735,8 @@ func (w *WorkOps) Attach(ctx context.Context, id domain.WorkItemID, filePath str
 	artID := domain.NewArtifactID()
 	wi, err := w.simpleEvent(ctx, id, domain.EventWorkArtifactAdded, domain.ArtifactAddedPayload{
 		ArtifactID: artID, ContentHash: hash, Filename: filename, MimeType: mimeType, SizeBytes: size,
-	}, false)
+		ArtifactType: o.Type, SemanticRole: o.Role, ProducedBy: w.producedBy(o.Tool),
+	}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -737,23 +755,9 @@ func (w *WorkOps) Download(ctx context.Context, id domain.WorkItemID, ref, dest 
 	if wi == nil {
 		return "", fmt.Errorf("work item not found")
 	}
-	if len(wi.Artifacts) == 0 {
-		return "", fmt.Errorf("the item has no artifacts")
-	}
-	var found *domain.Artifact
-	names := make([]string, len(wi.Artifacts))
-	for i := range wi.Artifacts {
-		a := &wi.Artifacts[i]
-		names[i] = fmt.Sprintf("%s (%s)", a.Filename, a.ID)
-		if ref == string(a.ID) || ref == a.Filename || len(wi.Artifacts) == 1 && ref == "" {
-			found = a // the latest, if several have the same name
-		}
-	}
-	if found == nil && ref == "" {
-		return "", fmt.Errorf("say which artifact: %s", strings.Join(names, ", "))
-	}
-	if found == nil {
-		return "", fmt.Errorf("no artifact %q; there are: %s", ref, strings.Join(names, ", "))
+	found, err := findArtifact(wi, ref)
+	if err != nil {
+		return "", err
 	}
 
 	if dest == "" {
@@ -1301,7 +1305,7 @@ func (w *WorkOps) Unblock(ctx context.Context, id domain.WorkItemID, reason stri
 }
 
 func (w *WorkOps) Observe(ctx context.Context, id domain.WorkItemID, summary string) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkObservationRecorded, domain.ObservationRecordedPayload{Summary: summary}, false)
+	return w.simpleEvent(ctx, id, domain.EventWorkObservationRecorded, domain.ObservationRecordedPayload{Summary: summary, ProducedBy: w.producedBy("")}, false)
 }
 
 func checkFraction(what string, v float64) error {
@@ -1311,16 +1315,8 @@ func checkFraction(what string, v float64) error {
 	return fmt.Errorf("%s must be from 0 to 1, e.g. 0.8 for 80%%", what)
 }
 
-func (w *WorkOps) Finding(ctx context.Context, id domain.WorkItemID, statement string, confidence float64) (*domain.WorkItem, error) {
-	if err := checkFraction("confidence", confidence); err != nil {
-		return nil, err
-	}
-	return w.simpleEvent(ctx, id, domain.EventWorkFindingRecorded,
-		domain.FindingRecordedPayload{Statement: statement, Confidence: confidence}, false)
-}
-
 func (w *WorkOps) Plan(ctx context.Context, id domain.WorkItemID, summary, plan string) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkPlanProposed, domain.PlanProposedPayload{Plan: plan, Summary: summary}, false)
+	return w.simpleEvent(ctx, id, domain.EventWorkPlanProposed, domain.PlanProposedPayload{Plan: plan, Summary: summary, ProducedBy: w.producedBy("")}, false)
 }
 
 // HandoffResult carries the allocated handoff ID.
@@ -1409,6 +1405,7 @@ func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID
 			Verdict:     verdict,
 			Summary:     summary,
 			Metrics:     metrics,
+			ProducedBy:  w.producedBy(""),
 		})
 	if err != nil {
 		return nil, err

@@ -160,6 +160,8 @@ All state changes are recorded as immutable events.
 | `work.finding_recorded` | `{statement, confidence, source?, evidence_refs?, produced_by?}` |
 | `work.finding_retracted` | `{original_event_id, reason}` |
 
+`work.evidence_attached` has the same effect as `work.artifact_added`; dits itself uses the latter for all files, with the role `evidence`.
+
 #### Planning / Decision Events
 
 | Type | Payload |
@@ -169,6 +171,8 @@ All state changes are recorded as immutable events.
 | `work.plan_rejected` | `{plan_event_id, reason}` |
 | `work.step_added` | `{step_index, description, depends_on?}` |
 | `work.decision_recorded` | `{decision, rationale, alternatives?, produced_by?}` |
+
+`work.step_added` and `work.decision_recorded`, and `work.progress_reported` above, are reserved for other clients. They stay in the event log, but the work item doesn't show them, and dits has no command for them: use a plan, a comment and a checkpoint.
 
 #### Handoff / Review Events
 
@@ -284,25 +288,28 @@ All clients that have the same set of events will compute the same order and thu
 
 ### 5.1 EmittedBy (Event-Level)
 
-Who/what created and emitted the event. Attached to the Event struct.
+Who/what created and emitted the event. Attached to the Event struct. dits fills it in for every event: `agent_id` is the agent's name, if one acts, and `version` that of dits.
 
 ```json
-{"actor_id": "actor_abc...", "agent_id": "deploy-bot", "version": "1.2.0"}
+{"actor_id": "actor_abc...", "agent_id": "deploy-bot", "version": "dits v1.2.0"}
 ```
 
 ### 5.2 ProducedBy (Content-Level)
 
-Who/what produced the referenced content. Attached to payloads (artifacts, comments, findings, observations, decisions, plans).
+Who/what produced the referenced content. Attached to the payloads of artifacts, comments, findings, observations, plans and evals.
 
 ```json
 {
   "actor_id": "actor_abc...",
-  "model": "claude-3.5-sonnet",
+  "agent_id": "deploy-bot",
+  "model": "example-model-1",
   "tool": "code-search",
   "prompt_ref": "sha256:...",
   "source_artifact_refs": ["sha256:..."]
 }
 ```
+
+dits fills in the agent's name and the model (`--model` or `DITS_MODEL`), and for artifacts the tool (`--tool`). It leaves `produced_by` out if none of these is known, as when a person acts, and for reviews, which are human judgment. It has no option for `prompt_ref` and `source_artifact_refs`; other clients can set them.
 
 These are often the same actor, but not always. An orchestration agent may emit an event for an artifact produced by a different tool.
 

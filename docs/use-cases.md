@@ -112,19 +112,21 @@ Agents attach artifacts with type, role, and producer metadata:
 
 ```bash
 # Attach a trace file produced by a profiler tool
-dits work attach PROJ-43 trace.json
-# The artifact carries: artifact_type=trace, semantic_role=evidence, produced_by={tool: "profiler"}
+dits work attach PROJ-43 trace.json --type trace --role evidence --tool profiler
 
 # Record a finding backed by evidence
 dits work finding PROJ-43 \
   --statement "Memory leak in batch processor" \
-  --confidence 0.9
+  --confidence 0.9 --evidence trace.json
+
+# It turns out to be wrong
+dits work finding-retract PROJ-43 --reason "The growth stops at the cache limit"
 ```
 
 Query artifacts by type and role:
 
 ```bash
-curl http://localhost:8484/api/v2/work/PROJ-43/artifacts?type=trace&role=evidence
+curl "http://localhost:8484/api/v2/work/PROJ-43/artifacts?type=trace&role=evidence"
 ```
 
 ### Artifact Selection via Eval + Outcome

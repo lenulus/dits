@@ -20,7 +20,7 @@ var syncCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		serverURL, _ := cmd.Flags().GetString("server")
 
-		w, err := workops.Open(workops.Options{Agent: flagAgent})
+		w, err := workops.Open(workops.Options{Agent: flagAgent, Model: flagModel})
 		if err != nil {
 			return err
 		}

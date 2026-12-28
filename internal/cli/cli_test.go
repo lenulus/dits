@@ -203,6 +203,7 @@ func TestJSONOutput(t *testing.T) {
 	check("blocked", "unblock", id)
 	check("", "observe", id, "-s", "s")
 	check("", "finding", id, "-s", "s")
+	check("", "finding-retract", id, "-r", "r")
 	check("plan_id", "plan", id, "-s", "s", "--plan", "p")
 	check("accepted", "plan-accept", id)
 	check("plan_id", "plan", id, "-s", "s", "--plan", "p")

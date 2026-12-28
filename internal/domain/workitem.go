@@ -102,6 +102,9 @@ type Artifact struct {
 	AddedAt      time.Time
 }
 
+// SemanticRoles are what an artifact can be for.
+var SemanticRoles = []string{"evidence", "proposal", "intermediate_output", "final_output", "review_input", "debug_trace"}
+
 // Relation links two work items.
 type Relation struct {
 	Type           string

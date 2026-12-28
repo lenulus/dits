@@ -15,6 +15,7 @@ import (
 	"github.com/lenulus/pf/internal/project"
 	"github.com/lenulus/pf/internal/server"
 	"github.com/lenulus/pf/internal/store/sqlite"
+	"github.com/lenulus/pf/internal/workops"
 )
 
 // startServer runs a server requiring token and returns its URL.
@@ -86,7 +87,7 @@ func TestSyncWithToken(t *testing.T) {
 	if err := os.WriteFile(file, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Attach(ctx, item.WorkItem.ID, file); err != nil {
+	if _, err := a.Attach(ctx, item.WorkItem.ID, file, workops.AttachOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

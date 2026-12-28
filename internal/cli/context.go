@@ -91,7 +91,7 @@ func percent(p float64) string {
 var workGroups = []struct{ title, commands string }{
 	{"Find work:", "inbox ready list show"},
 	{"Do work:", "lease start checkpoint complete fail close reopen lease-renew lease-release"},
-	{"Record what you learn:", "comment observe finding attach download detach"},
+	{"Record what you learn:", "comment observe finding finding-retract attach download detach"},
 	{"Plan and organize:", "create priority link unlink block unblock status assign unassign label-add label-remove"},
 	{"Ask others, and answer them:", "handoff handoff-accept handoff-reject plan plan-accept plan-reject review review-complete " +
 		"eval-request eval-complete retain discard"},

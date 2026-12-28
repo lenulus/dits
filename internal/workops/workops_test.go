@@ -210,7 +210,7 @@ func TestAttach(t *testing.T) {
 		t.Fatalf("write tmp: %v", err)
 	}
 
-	att, err := w.Attach(ctx, created.WorkItem.ID, tmp)
+	att, err := w.Attach(ctx, created.WorkItem.ID, tmp, workops.AttachOptions{})
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -797,7 +797,7 @@ func TestDownloadStaysInTheDirectory(t *testing.T) {
 		if err := os.WriteFile(src, []byte{byte(i)}, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		att, err := w.Attach(ctx, res.WorkItem.ID, src)
+		att, err := w.Attach(ctx, res.WorkItem.ID, src, workops.AttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

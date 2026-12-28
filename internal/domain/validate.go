@@ -60,7 +60,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if p.ArtifactType != "" && !meta.HasArtifactType(p.ArtifactType) {
-			return fmt.Errorf("unknown artifact type %q", p.ArtifactType)
+			return unknownSlug("artifact type", p.ArtifactType, meta.ArtifactTypes, func(t ArtifactType) string { return t.Slug })
 		}
 
 	case EventWorkEvidenceAttached:
@@ -69,7 +69,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if p.ArtifactType != "" && !meta.HasArtifactType(p.ArtifactType) {
-			return fmt.Errorf("unknown artifact type %q", p.ArtifactType)
+			return unknownSlug("artifact type", p.ArtifactType, meta.ArtifactTypes, func(t ArtifactType) string { return t.Slug })
 		}
 
 	case EventWorkLinked, EventWorkUnlinked:
