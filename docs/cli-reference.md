@@ -30,6 +30,10 @@ Creates `.dits/` with `config.json`, `identity.json` (Ed25519 keypair), `dits.db
 
 Primary command tree for managing work items.
 
+Every command takes `--json`. For a change, it prints an object with the item's `id` and any IDs that later commands need, such as `lease_id` or `attempt_id`. For `list`, `ready` and `show`, it prints the items without their empty fields. `dits identity show` and `dits sync` take `--json` too.
+
+A failed command prints its reason to stderr and exits with status 1.
+
 ### dits work create
 
 ```
@@ -58,7 +62,6 @@ Aliases: `ls`
 | `--status` | `-s` | | Filter by status |
 | `--kind` | `-k` | | Filter by kind |
 | `--all` | `-a` | `false` | Include closed work items |
-| `--json` | | `false` | Output as JSON |
 
 ### dits work ready
 
@@ -71,19 +74,15 @@ Lists the items you can pick up now: open, not blocked or leased, and not alread
 ### dits work show
 
 ```
-dits work show <id> [flags]
+dits work show <id>
 ```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--json` | `false` | Output as JSON |
 
 Accepts shared ID (`PROJ-1`) or canonical ID (`wrk_01...`). Displays full work item details including coordination state, artifacts, attempts, checkpoints, observations, findings, comments, and local overlay data.
 
 ### dits work comment
 
 ```
-dits work comment <id> --body <text>
+dits work comment <id> <text>
 ```
 
 ### dits work close
@@ -144,6 +143,8 @@ Computes SHA256 hash, stores blob locally, creates `artifact_added` event. Max f
 
 ## Coordination Commands
 
+A main text shown as an argument, such as the summary of `checkpoint`, can also be given as a flag (`--summary`, `--error`, `--reason`, `--statement`, `--scope`, and `--body` for `comment`).
+
 ### dits work lease
 
 ```
@@ -177,7 +178,7 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 ### dits work complete
 
 ```
-dits work complete <id> [--summary <text>]
+dits work complete <id> [<summary>]
 ```
 
 Completes the current execution attempt. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
@@ -185,7 +186,7 @@ Completes the current execution attempt. Requires an active attempt. The item le
 ### dits work fail
 
 ```
-dits work fail <id> --error <msg> [--retryable]
+dits work fail <id> <error> [--retryable]
 ```
 
 Fails the current execution attempt. `--retryable` signals that a new attempt is appropriate. Without it, the item leaves the ready queue until `dits work reopen`.
@@ -193,7 +194,7 @@ Fails the current execution attempt. `--retryable` signals that a new attempt is
 ### dits work checkpoint
 
 ```
-dits work checkpoint <id> --summary <text> [--progress <float>]
+dits work checkpoint <id> <summary> [--progress <float>]
 ```
 
 Records a checkpoint on the current attempt. Progress is 0.0 - 1.0.
@@ -203,14 +204,14 @@ Also renews your lease for the default duration and prints when it expires. If t
 ### dits work block / unblock
 
 ```
-dits work block <id> --reason <text>
+dits work block <id> <reason>
 dits work unblock <id> [--reason <text>]
 ```
 
 ### dits work observe
 
 ```
-dits work observe <id> --summary <text>
+dits work observe <id> <summary>
 ```
 
 Records an observation (unstructured note about something noticed).
@@ -218,7 +219,7 @@ Records an observation (unstructured note about something noticed).
 ### dits work finding
 
 ```
-dits work finding <id> --statement <text> [--confidence <float>]
+dits work finding <id> <statement> [--confidence <float>]
 ```
 
 Records a structured finding (epistemic assertion). Confidence is 0.0 - 1.0, default 0.5.
@@ -260,7 +261,7 @@ Decides a proposed plan. The ID can be left out if only one is pending.
 ### dits work review
 
 ```
-dits work review <id> --scope <text>
+dits work review <id> <scope>
 ```
 
 Requests a review of the work item (human judgment).
