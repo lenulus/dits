@@ -57,8 +57,9 @@ func resolveWI(ctx context.Context, w *workops.WorkOps, ref string) (*domain.Wor
 // --- Commands ---
 
 var workCreateCmd = &cobra.Command{
-	Use:   "create",
-	Short: "Create a new work item",
+	Use:        "create",
+	SuggestFor: []string{"new", "add", "open"},
+	Short:      "Create a new work item",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		title, _ := cmd.Flags().GetString("title")
 		body, _ := cmd.Flags().GetString("body")
@@ -133,9 +134,10 @@ var workListCmd = &cobra.Command{
 }
 
 var workShowCmd = &cobra.Command{
-	Use:   "show <id>",
-	Short: "Show work item details",
-	Args:  cobra.ExactArgs(1),
+	Use:        "show <id>",
+	SuggestFor: []string{"get", "view", "info"},
+	Short:      "Show work item details",
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -284,8 +286,9 @@ var workShowCmd = &cobra.Command{
 }
 
 var workCommentCmd = &cobra.Command{
-	Use:  "comment <id>",
-	Args: cobra.ExactArgs(1),
+	Use:        "comment <id>",
+	SuggestFor: []string{"note"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		body, _ := cmd.Flags().GetString("body")
 		w, err := openWorkOps()
@@ -356,8 +359,9 @@ var workReopenCmd = &cobra.Command{
 }
 
 var workStatusCmd = &cobra.Command{
-	Use:  "status <id> <status>",
-	Args: cobra.ExactArgs(2),
+	Use:        "status <id> <status>",
+	SuggestFor: []string{"update", "set-status", "move", "transition"},
+	Args:       cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
