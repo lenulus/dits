@@ -114,7 +114,7 @@ var workStartCmd = &cobra.Command{
 var workCompleteCmd = &cobra.Command{
 	Use:        "complete <id>",
 	Short:      "End your attempt as done; the item then awaits review or closing",
-	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed: close it if the result needs no one else's approval. There is no need to release the lease, which expires by itself.",
+	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed: close it if the result needs no one else's approval. This also releases your lease.",
 	SuggestFor: []string{"done", "finish"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,7 +136,7 @@ var workCompleteCmd = &cobra.Command{
 		if _, err := w.Complete(ctx, wi.ID, summary); err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
+		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s and released the lease\nThe item is still open. Once the result is accepted: dits work close %s\n", attemptID, workItemDisplayID(wi), workItemDisplayID(wi))
 	},
 }
 
@@ -169,6 +169,9 @@ var workFailCmd = &cobra.Command{
 		if !retryable {
 			text += fmt.Sprintf("Not retryable: out of the ready queue until reopened (dits work reopen %s)\n", workItemDisplayID(wi))
 		}
+		if wi.LeaseHolder != nil && *wi.LeaseHolder == w.ActorID() {
+			text += fmt.Sprintf("You still hold the lease. Try again: dits work start %s, or let others: dits work lease-release %s\n", workItemDisplayID(wi), workItemDisplayID(wi))
+		}
 		return report(cmd, wi, map[string]any{"attempt_id": attemptID, "retryable": retryable}, "%s", text)
 	},
 }
@@ -196,7 +199,7 @@ var workCheckpointCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		text := fmt.Sprintf("Checkpoint [%.0f%%] %s on %s\n", progress*100, summary, workItemDisplayID(wi))
+		text := fmt.Sprintf("Checkpoint %s%s on %s\n", percent(progress), summary, workItemDisplayID(wi))
 		if updated.LeaseExpiresAt != nil {
 			text += fmt.Sprintf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
 		}

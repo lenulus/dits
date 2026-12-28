@@ -41,6 +41,32 @@ func TestQueue(t *testing.T) {
 	assert.Equal(t, "parent", ready()[0])
 }
 
+func TestReadyPutsWhatHoldsOthersUpFirst(t *testing.T) {
+	cfg := DefaultMetaConfig("T")
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	item := func(n int, id, priority string, on ...WorkItemID) WorkItem {
+		wi := WorkItem{ID: WorkItemID(id), Kind: "task", Status: "open", Priority: priority, CreatedAt: start.Add(time.Duration(n) * time.Minute)}
+		for _, o := range on {
+			wi.Relations = append(wi.Relations, Relation{"depends_on", o})
+		}
+		return wi
+	}
+	items := []WorkItem{
+		item(0, "alone", "medium"),
+		item(1, "holds-up-one", "medium"),
+		item(2, "holds-up-critical", "low"),
+		item(3, "high", "high"),
+		item(4, "x", "low", "holds-up-one"),
+		item(5, "y", "low", "holds-up-critical", "z"),
+		item(6, "z", "critical", "y"), // a cycle must not hang
+	}
+	var ids []string
+	for _, wi := range NewQueue(items, &cfg).Ready(items) {
+		ids = append(ids, string(wi.ID))
+	}
+	assert.Equal(t, []string{"holds-up-critical", "high", "holds-up-one", "alone"}, ids)
+}
+
 func TestIsDoneFollowsTheKindsWorkflow(t *testing.T) {
 	cfg := DefaultMetaConfig("T")
 	meta := &cfg

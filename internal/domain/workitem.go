@@ -116,6 +116,7 @@ type ExecutionAttempt struct {
 	StartedAt      time.Time
 	CompletedAt    *time.Time
 	Status         string // running, completed, failed, abandoned
+	Summary        string // what a completed attempt did, or why it failed
 	LastCheckpoint *EventID
 	Authoritative  bool // true if this attempt belongs to the winning lease lineage
 }

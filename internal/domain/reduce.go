@@ -256,6 +256,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "completed"
+			a.Summary = p.Summary
 			wi.CompletedAttempt = &p.AttemptID
 			wi.FailedAttempt = nil
 			wi.retainedSinceCompletion = false
@@ -272,6 +273,7 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 			t := e.Timestamp
 			a.CompletedAt = &t
 			a.Status = "failed"
+			a.Summary = p.Error
 			wi.FailedAttempt = nil
 			if !p.Retryable {
 				wi.FailedAttempt = &p.AttemptID

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/workops"
+	"github.com/spf13/cobra"
 )
 
 // actorName is an actor's ID, or "you".
@@ -49,7 +50,8 @@ func relationLines(q *domain.Queue, wi *domain.WorkItem) []string {
 	return lines
 }
 
-// stateNote says why an unfinished item cannot be picked up, or "" if it can.
+// stateNote says why an unfinished item cannot be picked up or, if it can,
+// how many others cannot start before it is done.
 func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 	waiting := q.WaitingFor(wi.ID)
 	switch {
@@ -70,6 +72,9 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 		}
 		return "waits for " + strings.Join(ids, ", ")
 	}
+	if n := len(q.HoldsUp(wi.ID)); n > 0 {
+		return fmt.Sprintf("holds up %d", n)
+	}
 	return ""
 }
 
@@ -86,4 +91,40 @@ func readyAfter(ctx context.Context, w *workops.WorkOps, before *domain.Queue) (
 		}
 	}
 	return freed, nil
+}
+
+// percent is progress for display, or "" if none was given.
+func percent(p float64) string {
+	if p == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%.0f%%] ", p*100)
+}
+
+// workGroups orders the work commands by purpose in the help.
+var workGroups = []struct{ title, commands string }{
+	{"Find work:", "inbox ready list show"},
+	{"Do work:", "lease start checkpoint complete fail close reopen lease-renew lease-release"},
+	{"Record what you learn:", "comment observe finding attach detach"},
+	{"Plan and organize:", "create priority link unlink block unblock status assign unassign label-add label-remove"},
+	{"Ask others, and answer them:", "handoff handoff-accept handoff-reject plan plan-accept plan-reject review review-complete " +
+		"eval-request eval-complete retain discard"},
+	{"Private notes, never synced:", "annotate annotations annotate-delete private-label-add private-label-remove"},
+}
+
+func groupWorkCommands() {
+	cobra.EnableCommandSorting = false
+	byName := map[string]*cobra.Command{}
+	for _, c := range workCmd.Commands() {
+		byName[c.Name()] = c
+	}
+	for _, g := range workGroups {
+		workCmd.AddGroup(&cobra.Group{ID: g.title, Title: g.title})
+		for _, name := range strings.Fields(g.commands) {
+			byName[name].GroupID = g.title
+			workCmd.RemoveCommand(byName[name]) // to add it again in this order
+			workCmd.AddCommand(byName[name])
+			delete(byName, name)
+		}
+	}
 }

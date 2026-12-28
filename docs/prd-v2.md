@@ -754,7 +754,7 @@ Returns work items where:
 
 - Every item it depends on, or is blocked by, is done; a parent also waits for its children
 
-Items come back in the order to do them: highest priority first, then oldest. This is the "what should I do next?" query for agents.
+Items come back in the order to do them: highest priority first, then those that hold up more items, then oldest. An item counts as urgent as the most urgent one it holds up. This is the "what should I do next?" query for agents.
 
 **Note:** This is v2 baseline readiness — a query convenience, not a universal scheduler truth. It answers a narrow question ("is anything obviously preventing work from starting?"), not a complete planning predicate. Future versions may evolve this into policy-driven readiness that also considers required review completion, missing artifacts, and lease policy constraints.
 

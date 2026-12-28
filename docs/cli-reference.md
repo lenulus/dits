@@ -72,7 +72,7 @@ Aliases: `ls`
 dits work ready [--kind <kind>] [--limit <n>]
 ```
 
-Lists the items you can pick up now, highest priority first, then oldest. Left out are items that are:
+Lists the items you can pick up now, in the order to do them: highest priority first, then those that hold up more items, then oldest. An item counts as urgent as the most urgent one it holds up. Left out are items that are:
 - blocked, leased, already completed or failed for good
 - waiting for an unfinished item they depend on or are blocked by
 - parents of unfinished items
@@ -203,7 +203,7 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 dits work complete <id> [<summary>]
 ```
 
-Completes the current execution attempt. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
+Completes the current execution attempt and releases your lease. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
 
 ### dits work fail
 

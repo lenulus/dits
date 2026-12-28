@@ -91,8 +91,8 @@ func TestUnknownCommandsFail(t *testing.T) {
 			t.Errorf("%v: got %q, want %q", tc.args, got, tc.want)
 		}
 	}
-	if out := p.ok("work"); !strings.Contains(out, "Available Commands") {
-		t.Errorf("dits work: %s", out)
+	if out := p.ok("work"); !strings.Contains(out, "Find work:") || strings.Contains(out, "Additional Commands") {
+		t.Errorf("dits work must list every command in a group: %s", out)
 	}
 }
 
@@ -257,6 +257,7 @@ func TestTextArguments(t *testing.T) {
 		p.ok("work", c, "ACME-1", "text of "+c)
 	}
 	p.ok("work", "unblock", "ACME-1")
+	p.ok("work", "lease", "ACME-1")
 	p.ok("work", "start", "ACME-1")
 	p.ok("work", "fail", "ACME-1", "broke")
 
@@ -321,7 +322,8 @@ func TestPlanningAndOrder(t *testing.T) {
 	p.ok("work", "create", "Other")
 
 	ready := p.ok("work", "ready")
-	if a, b := strings.Index(ready, "ACME-4"), strings.Index(ready, "ACME-2"); a < 0 || b < a || strings.Count(ready, "\n") != 2 {
+	// ACME-2 is low, but holds up a critical item.
+	if a, b := strings.Index(ready, "ACME-2"), strings.Index(ready, "ACME-4"); a < 0 || b < a || strings.Count(ready, "\n") != 2 {
 		t.Errorf("ready:\n%s", ready)
 	}
 	if out := p.ok("work", "list"); !strings.Contains(out, "Table  (waits for ACME-2)") {
@@ -361,4 +363,29 @@ func TestInbox(t *testing.T) {
 	if out := p.ok("work", "inbox", "--json"); out != "[]\n" {
 		t.Errorf("inbox after answering: %s", out)
 	}
+}
+
+func TestAttemptsTellTheNextWorkerWhatHappened(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	p.ok("work", "lease", "ACME-1")
+	p.ok("work", "start", "ACME-1")
+	if out := p.ok("work", "checkpoint", "ACME-1", "Looking"); strings.Contains(out, "%") {
+		t.Errorf("checkpoint claims a progress that was not given: %s", out)
+	}
+	if out := p.ok("work", "fail", "ACME-1", "Out of memory", "--retryable"); !strings.Contains(out, "still hold the lease") {
+		t.Errorf("fail: %s", out)
+	}
+	p.ok("work", "start", "ACME-1")
+	p.ok("work", "complete", "ACME-1", "Streamed the file")
+	show := p.ok("work", "show", "ACME-1")
+	for _, want := range []string{"Out of memory", "Streamed the file"} {
+		if !strings.Contains(show, want) {
+			t.Errorf("show lacks %q:\n%s", want, show)
+		}
+	}
+	if strings.Contains(show, "Leased by") {
+		t.Errorf("complete kept the lease:\n%s", show)
+	}
+	p.ok("work", "lease-release", "ACME-1") // harmless
 }

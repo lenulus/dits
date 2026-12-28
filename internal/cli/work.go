@@ -14,7 +14,7 @@ import (
 
 var workCmd = &cobra.Command{
 	Use:   "work",
-	Short: "Manage work items",
+	Short: "Find, do, record and plan work: start here",
 	Long: `Manage work items. IDs are short, such as ACME-1. Add --json for output to parse.
 
 To work on an item:
@@ -123,7 +123,7 @@ var workListCmd = &cobra.Command{
 var workReadyCmd = &cobra.Command{
 	Use:   "ready",
 	Short: "List the items you can pick up now, most important first",
-	Long: "List the items you can pick up now, highest priority first, then oldest. Left out are items that are blocked, leased, " +
+	Long: "List the items you can pick up now, in the order to do them: highest priority first, then those that hold up others, then oldest. An item counts as urgent as the most urgent one it holds up. Left out are items that are blocked, leased, " +
 		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.",
 	SuggestFor: []string{"next", "available", "todo"},
 	Args:       cobra.NoArgs,
@@ -289,12 +289,15 @@ var workShowCmd = &cobra.Command{
 					completed = fmt.Sprintf(" -> %s", a.CompletedAt.Format(time.RFC3339))
 				}
 				fmt.Printf("  #%d %s  %-10s  %s%s\n", a.Number, a.AttemptID, a.Status, a.StartedAt.Format(time.RFC3339), completed)
+				if a.Summary != "" {
+					fmt.Println(indent(a.Summary))
+				}
 			}
 		}
 		if len(wi.Checkpoints) > 0 {
 			fmt.Printf("\n--- Checkpoints (%d) ---\n", len(wi.Checkpoints))
 			for _, cp := range wi.Checkpoints {
-				fmt.Printf("  [%.0f%%] %s (%s)\n", cp.Progress*100, cp.Summary, cp.Timestamp.Format(time.RFC3339))
+				fmt.Printf("  %s%s (%s)\n", percent(cp.Progress), cp.Summary, cp.Timestamp.Format(time.RFC3339))
 			}
 		}
 		if len(wi.Observations) > 0 {

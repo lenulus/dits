@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"slices"
 )
 
@@ -11,6 +12,7 @@ type Queue struct {
 	open    []string
 	byID    map[WorkItemID]*WorkItem
 	waiting map[WorkItemID][]WorkItemID
+	holdsUp map[WorkItemID][]WorkItemID // the reverse, without parents
 	items   []WorkItem
 }
 
@@ -24,25 +26,34 @@ func NewQueue(items []WorkItem, meta *MetaConfig) *Queue {
 		meta: meta, items: items, open: meta.OpenStatuses(),
 		byID:    make(map[WorkItemID]*WorkItem, len(items)),
 		waiting: make(map[WorkItemID][]WorkItemID),
+		holdsUp: make(map[WorkItemID][]WorkItemID),
 	}
 	for i := range items {
 		q.byID[items[i].ID] = &items[i]
 	}
-	wait := func(id, on WorkItemID) {
+	// A parent waits for its children, but does not pass its priority on to them.
+	wait := func(id, on WorkItemID, urges bool) {
 		other := q.byID[on]
 		if id == on || other == nil || meta.IsDone(other) || slices.Contains(q.waiting[id], on) {
 			return
 		}
 		q.waiting[id] = append(q.waiting[id], on)
+		if urges {
+			q.holdsUp[on] = append(q.holdsUp[on], id)
+		}
 	}
 	for i := range items {
 		wi := &items[i]
 		for _, r := range wi.Relations {
 			switch r.Type {
-			case "depends_on", "blocked_by", "parent_of":
-				wait(wi.ID, r.TargetWorkItem)
-			case "blocks", "depended_on_by", "child_of":
-				wait(r.TargetWorkItem, wi.ID)
+			case "depends_on", "blocked_by":
+				wait(wi.ID, r.TargetWorkItem, true)
+			case "blocks", "depended_on_by":
+				wait(r.TargetWorkItem, wi.ID, true)
+			case "parent_of":
+				wait(wi.ID, r.TargetWorkItem, false)
+			case "child_of":
+				wait(r.TargetWorkItem, wi.ID, false)
 			}
 		}
 	}
@@ -98,22 +109,53 @@ func (q *Queue) IsReady(wi *WorkItem) bool {
 	return IsReady(wi, q.open) && len(q.waiting[wi.ID]) == 0
 }
 
-// Ready returns the given items that can be picked up now, in the order to do
-// them: highest priority first, then oldest.
-func (q *Queue) Ready(items []WorkItem) []WorkItem {
-	var out []WorkItem
-	for i := range items {
-		if q.IsReady(&items[i]) {
-			out = append(out, items[i])
+// HoldsUp returns the unfinished items that cannot start before id is done,
+// directly or through others.
+func (q *Queue) HoldsUp(id WorkItemID) []*WorkItem {
+	seen := map[WorkItemID]bool{id: true}
+	var out []*WorkItem
+	for next := []WorkItemID{id}; len(next) > 0; next = next[1:] {
+		for _, other := range q.holdsUp[next[0]] {
+			if wi := q.byID[other]; !seen[other] && !q.IsDone(wi) {
+				seen[other] = true
+				out = append(out, wi)
+				next = append(next, other)
+			}
 		}
 	}
-	rank := func(wi WorkItem) int { return slices.Index(q.meta.Priorities, wi.Priority) }
-	slices.SortStableFunc(out, func(a, b WorkItem) int {
-		if d := rank(b) - rank(a); d != 0 {
-			return d
+	return out
+}
+
+// Ready returns the given items that can be picked up now, in the order to do
+// them. An item is as urgent as the most urgent item it holds up; then come
+// those with the higher priority of their own, those that hold up more, and
+// the older ones.
+func (q *Queue) Ready(items []WorkItem) []WorkItem {
+	type entry struct {
+		wi                   WorkItem
+		urgency, own, others int
+	}
+	rank := func(wi *WorkItem) int { return slices.Index(q.meta.Priorities, wi.Priority) }
+	var ready []entry
+	for i := range items {
+		if !q.IsReady(&items[i]) {
+			continue
 		}
-		return a.CreatedAt.Compare(b.CreatedAt)
+		e := entry{wi: items[i], own: rank(&items[i])}
+		e.urgency = e.own
+		for _, other := range q.HoldsUp(items[i].ID) {
+			e.urgency = max(e.urgency, rank(other))
+			e.others++
+		}
+		ready = append(ready, e)
+	}
+	slices.SortStableFunc(ready, func(a, b entry) int {
+		return cmp.Or(b.urgency-a.urgency, b.own-a.own, b.others-a.others, a.wi.CreatedAt.Compare(b.wi.CreatedAt))
 	})
+	out := make([]WorkItem, len(ready))
+	for i, e := range ready {
+		out[i] = e.wi
+	}
 	return out
 }
 

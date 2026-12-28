@@ -70,6 +70,7 @@ func (s *Store) migrate() error {
 	s.addColumnIfNotExists("work_items", "lease_generation", "INTEGER DEFAULT 0")
 	s.addColumnIfNotExists("work_items", "completed_attempt", "TEXT")
 	s.addColumnIfNotExists("work_items", "failed_attempt", "TEXT")
+	s.addColumnIfNotExists("work_item_attempts", "summary", "TEXT")
 	// Small, always loaded with the item and never queried: stored as JSON.
 	s.addColumnIfNotExists("work_items", "plans", "TEXT")
 	s.addColumnIfNotExists("work_items", "handoffs", "TEXT")
@@ -85,7 +86,8 @@ func (s *Store) migrate() error {
 //	2: plans, handoffs, reviews
 //	3: failed_attempt
 //	4: when each review was completed
-const derivedStateVersion = 4
+//	5: attempt summaries
+const derivedStateVersion = 5
 
 func (s *Store) backfill() error {
 	var version int
@@ -533,11 +535,11 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			lastCheckpoint = &v
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO work_item_attempts (attempt_id, work_item_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO work_item_attempts (attempt_id, work_item_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative, summary)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.AttemptID, wi.ID, a.Number, a.ActorID,
 			a.StartedAt.UTC().Format(time.RFC3339Nano), completedAt, a.Status, lastCheckpoint,
-			boolToInt(a.Authoritative),
+			boolToInt(a.Authoritative), a.Summary,
 		); err != nil {
 			return err
 		}
@@ -1308,7 +1310,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 
 	// Attempts
 	rows9, err := s.db.QueryContext(ctx,
-		`SELECT attempt_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative
+		`SELECT attempt_id, number, actor_id, started_at, completed_at, status, last_checkpoint, authoritative, COALESCE(summary, '')
 		 FROM work_item_attempts WHERE work_item_id = ? ORDER BY number`, wi.ID)
 	if err != nil {
 		return err
@@ -1320,7 +1322,7 @@ func (s *Store) loadWorkItemCollections(ctx context.Context, wi *domain.WorkItem
 		var startedAt string
 		var completedAt, lastCheckpoint sql.NullString
 		var authoritative int
-		if err := rows9.Scan(&a.AttemptID, &a.Number, &a.ActorID, &startedAt, &completedAt, &a.Status, &lastCheckpoint, &authoritative); err != nil {
+		if err := rows9.Scan(&a.AttemptID, &a.Number, &a.ActorID, &startedAt, &completedAt, &a.Status, &lastCheckpoint, &authoritative, &a.Summary); err != nil {
 			return err
 		}
 		a.StartedAt, _ = time.Parse(time.RFC3339Nano, startedAt)
