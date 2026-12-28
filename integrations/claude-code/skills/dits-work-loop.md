@@ -17,12 +17,9 @@ work item to completion. Every step maps to a single MCP tool call.
    committing.
 2. **Claim it.** `dits_work_lease id=<ID>`. The returned `lease_id`
    proves you hold the item. If lease acquisition fails (someone else
-   got it first), go back to step 1.
-3. **Start an attempt.** `dits_work_start id=<ID>`. Store the returned
-   `attempt_id`; you'll need it for checkpoint/complete/fail.
-   Skip this if the lease shows an interrupted attempt of your own
-   (`CurrentAttempt`): it goes on.
-4. **Work in chunks.** After each meaningful chunk of progress call
+   got it first), go back to step 1. This also begins an attempt, or
+   continues your own if it was interrupted.
+3. **Work in chunks.** After each meaningful chunk of progress call
    `dits_work_checkpoint id=<ID> summary="..." progress=0.25` (or
    whatever fraction). Checkpoints are what a resuming agent reads to
    pick up where you left off.
@@ -31,28 +28,28 @@ work item to completion. Every step maps to a single MCP tool call.
    run, first call `dits_work_lease id=<ID> action=renew` with a
    `duration_secs` that covers it. If the lease has expired, lease the
    item again; if someone else now holds it, stop working on it.
-5. **Attach artifacts.** Any file you produce (logs, diffs, reports)
+4. **Attach artifacts.** Any file you produce (logs, diffs, reports)
    should go through `dits_work_attach id=<ID> path=<local-path>`.
-6. **Close out the attempt.**
+5. **Close out the attempt.**
    - On success, once the result is checked and in place (such as merged):
      `dits_work_complete id=<ID> summary="..."`. This also closes the item,
      unless it needs approval. Add `keep_open=true` if it needs grading.
    - On failure: `dits_work_fail id=<ID> error="..." retryable=true`.
      Use `retryable=false` only if another attempt can't succeed: the item
      then leaves the ready queue until someone reopens it.
-7. **Eval (if applicable).** For work that needs grading, call
+6. **Eval (if applicable).** For work that needs grading, call
    `dits_work_ask id=<ID> kind=eval text="what to judge"
    subject_kind=attempt subject=<attempt_id>` and stop. A judge agent (see
    `dits-eval-judge`) will complete it.
-8. **Release the lease if you failed.** Completing or closing releases
+7. **Release the lease if you failed.** Completing or closing releases
    it; after a failure, `dits_work_lease id=<ID> action=release` lets others
    act on the item. Completed work returns to the ready queue only if
    it is judged `fail`/`partial`, discarded, or reopened.
 
 ## Failure / retry branch
 
-If `dits_work_fail` was called with `retryable=true`, the loop restarts
-at step 3 (`dits_work_start`) under a new attempt ID — *without*
+If `dits_work_fail` was called with `retryable=true`, begin again
+with `dits_work_start`, under a new attempt ID — *without*
 releasing the lease. This mirrors the "Autonomous Retry Loop" pattern
 from `docs/use-cases.md`. After a fixed number of failed attempts,
 escalate with `dits_work_block` and a human-readable reason.
@@ -65,7 +62,6 @@ dits_work_list(ready=true, kind="execution")
 # -> [{"id": "01J...", "shared_id": "PROJ-42", "title": "rebuild index"}]
 
 dits_work_lease(id="PROJ-42")
-dits_work_start(id="PROJ-42")
 # ... do work ...
 dits_work_checkpoint(id="PROJ-42", summary="built shard 1/4", progress=0.25)
 # ... more work ...

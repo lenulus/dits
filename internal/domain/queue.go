@@ -260,7 +260,15 @@ func (e *Eval) Instructions() string {
 
 // Interrupted returns an attempt left running after its lease ended, or nil.
 func (wi *WorkItem) Interrupted() *ExecutionAttempt {
-	if wi.LeaseHolder != nil || wi.CurrentAttempt == nil {
+	if wi.LeaseHolder != nil {
+		return nil
+	}
+	return wi.Running()
+}
+
+// Running returns the attempt that has not ended, or nil.
+func (wi *WorkItem) Running() *ExecutionAttempt {
+	if wi.CurrentAttempt == nil {
 		return nil
 	}
 	return findAttemptInSlice(wi.Attempts, *wi.CurrentAttempt)

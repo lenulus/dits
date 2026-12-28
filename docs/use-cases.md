@@ -11,14 +11,9 @@ This document shows how DITS is used in practice across three audiences: agent b
 The core agent pattern: claim work, execute it, record progress, assess the result.
 
 ```bash
-# Agent polls for ready work
-curl http://localhost:8484/api/v2/work?ready=true&kind=execution
-
-# Agent claims a work item
-dits work lease PROJ-42
-
-# Agent starts an execution attempt
-dits work start PROJ-42
+# Agent claims the most important item that is free, and waits if none is.
+# This also begins an execution attempt.
+dits work lease --next --wait --kind execution
 
 # Agent records progress as it works
 dits work checkpoint PROJ-42 --summary "Downloaded dependencies" --progress 0.25
@@ -46,7 +41,7 @@ When an attempt fails with `retryable=true`, the agent can try again with a diff
 
 ```bash
 # First attempt fails
-dits work start PROJ-42
+dits work lease PROJ-42
 dits work checkpoint PROJ-42 --summary "Trying approach A" --progress 0.3
 dits work fail PROJ-42 --error "Timeout on database connection" --retryable
 
@@ -96,7 +91,6 @@ dits work handoff PROJ-44 --to actor_agent_b --context "See finding in PROJ-43"
 
 # Agent B: lease, execute, produce a patch
 dits work lease PROJ-44
-dits work start PROJ-44
 dits work attach PROJ-44 fix.patch
 dits work complete PROJ-44 --summary "Patch applied, query batched" --keep-open
 
@@ -251,9 +245,7 @@ dits work close PROJ-8
 dits work create --title "Generate API documentation" --kind execution
 
 # Agent picks it up
-# (agent polls: GET /api/v2/work?ready=true&kind=execution)
-dits work lease PROJ-10
-dits work start PROJ-10
+dits work lease --next --wait --kind execution
 dits work checkpoint PROJ-10 --summary "Parsed 47 endpoints" --progress 0.5
 dits work attach PROJ-10 api-docs.md
 dits work complete PROJ-10 --summary "Documentation generated for all endpoints" --keep-open
@@ -285,7 +277,7 @@ dits work link PROJ-12 depends_on PROJ-11
 
 ```bash
 # Agent executes and self-evaluates
-dits work start PROJ-13
+dits work lease PROJ-13
 dits work complete PROJ-13 --summary "Refactored auth module" --keep-open
 dits work eval-request PROJ-13 --scope "refactor quality" --subject-kind attempt
 dits work eval-complete PROJ-13 --eval-id evl_04... --verdict fail \
@@ -374,9 +366,9 @@ dits-server --project PROJ
 
 ## 5. API Integration Patterns
 
-### Polling for Ready Work
+### Finding Ready Work
 
-Agents poll for unclaimed, unblocked, open work items:
+To pick up work, use `dits work lease --next --wait`: it claims an item as soon as one is free, so there is no need to poll in a loop with `sleep`. To show what is ready, for example on a dashboard, ask the server:
 
 ```bash
 # All ready work

@@ -25,7 +25,6 @@ To work on an item:
                                            if none is, wait up to 100s for one
   dits work ready                          or choose: what you can pick up, most important first
   dits work lease ACME-1                   and claim it (see: dits work lease --help)
-  dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
   dits work complete ACME-1 "what I did"   finish and close it; or: dits work fail ACME-1 "why"
   dits sync                                send new items and comments, if there is a server; the commands above sync by themselves

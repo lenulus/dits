@@ -74,7 +74,7 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fields := map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}
+		fields := map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt, "attempt_id": res.AttemptID}
 		about := ""
 		if len(args) == 0 { // the caller does not know the item yet
 			q, err := w.Queue(ctx)
@@ -143,7 +143,8 @@ var workLeaseReleaseCmd = &cobra.Command{
 
 var workStartCmd = &cobra.Command{
 	Use:   "start <id>",
-	Short: "Begin an attempt at an item you have leased",
+	Short: "Begin another attempt at an item, after one failed",
+	Long:  "Begin another attempt at an item that you have leased, after one failed. The first attempt begins with the lease. If one is running, this changes nothing.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
@@ -160,7 +161,11 @@ var workStartCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"attempt_id": res.AttemptID}, "Started attempt %s on %s\n", res.AttemptID, workItemDisplayID(wi))
+		text := "Started attempt %s on %s\n"
+		if res.Already {
+			text = "Attempt %s on %s is running already; carry on\n"
+		}
+		return report(cmd, wi, map[string]any{"attempt_id": res.AttemptID}, text, res.AttemptID, workItemDisplayID(wi))
 	},
 }
 
@@ -183,10 +188,6 @@ var workCompleteCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		attemptID := ""
-		if wi.CurrentAttempt != nil {
-			attemptID = string(*wi.CurrentAttempt)
-		}
 		before, err := w.Queue(ctx)
 		if err != nil {
 			return err
@@ -195,7 +196,7 @@ var workCompleteCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		out := map[string]any{"attempt_id": attemptID, "status": res.WorkItem.Status}
+		out := map[string]any{"attempt_id": res.AttemptID, "status": res.WorkItem.Status}
 		if res.OpenBecause != "" {
 			q, err := w.Queue(ctx)
 			if err != nil {
@@ -207,7 +208,7 @@ var workCompleteCmd = &cobra.Command{
 			}
 			out["open_because"] = res.OpenBecause
 			return report(cmd, res.WorkItem, out, "Completed attempt %s on %s and released the lease\nThe item stays open: %s\n%s",
-				attemptID, workItemDisplayID(res.WorkItem), res.OpenBecause, next)
+				res.AttemptID, workItemDisplayID(res.WorkItem), res.OpenBecause, next)
 		}
 		freed, err := readyAfter(ctx, w, before)
 		if err != nil {
@@ -724,6 +725,7 @@ func init() {
 // afterLease says how to go on from here: before is the item before the lease.
 func afterLease(before *domain.WorkItem, who *domain.People) string {
 	id := workItemDisplayID(before)
+	next := fmt.Sprintf("Next: do it, then dits work complete %s \"what I did\"; on the way, dits work checkpoint %s \"half done\"\n", id, id)
 	a := before.Interrupted()
 	last := before.LastCheckpoint()
 	if last != "" {
@@ -731,11 +733,11 @@ func afterLease(before *domain.WorkItem, who *domain.People) string {
 	}
 	switch {
 	case a == nil:
-		return fmt.Sprintf("Next: dits work start %s\n", id)
+		return next
 	case a.ActorID == who.Me:
-		return fmt.Sprintf("Your attempt was interrupted and goes on now; there is no need to start it again.\n%sNext: dits work checkpoint or complete %s\n", last, id)
+		return fmt.Sprintf("Your attempt was interrupted and goes on now; there is no need to start it again.\n%s%s", last, next)
 	}
-	return fmt.Sprintf("You take over from %s, who was interrupted.\n%sNext: dits work start %s\n", who.Show(a.ActorID), last, id)
+	return fmt.Sprintf("You take over from %s, who was interrupted. Look for what they left, such as a branch.\n%s%s", who.Show(a.ActorID), last, next)
 }
 
 // describe gives an item's title, its whole description and what else it holds.

@@ -12,7 +12,7 @@ Follow the `dits-work-loop` skill exactly:
 1. If you were given a specific work item ID, jump straight to
    `dits_work_lease`. Otherwise call `dits_work_list ready=true` to
    find one.
-2. Lease the item. Start an attempt. Store the attempt ID.
+2. Lease the item. This also begins an attempt.
 3. Do the actual work using your normal coding tools (Read/Edit/Bash).
 4. Checkpoint at meaningful boundaries — every passing test, every
    completed sub-task. The checkpoint message is the only thing a

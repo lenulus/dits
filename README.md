@@ -36,7 +36,6 @@ dits work show MYPROJ-1
 
 # Coordination: lease, execute, checkpoint, complete
 dits work lease MYPROJ-1
-dits work start MYPROJ-1
 dits work checkpoint MYPROJ-1 --summary "Step 1 done" --progress 0.5
 dits work complete MYPROJ-1
 

@@ -189,11 +189,15 @@ func moreAbout(wi *domain.WorkItem, bodyCut bool) string {
 	if bodyCut {
 		more = append(more, "the full description")
 	}
+	earlier := len(wi.Attempts)
+	if wi.LeaseHolder != nil && wi.Running() != nil {
+		earlier--
+	}
 	for _, c := range []struct {
 		n    int
 		what string
 	}{
-		{len(wi.Attempts), "earlier attempt"}, {len(wi.Comments), "comment"}, {len(wi.Artifacts), "file"},
+		{earlier, "earlier attempt"}, {len(wi.Comments), "comment"}, {len(wi.Artifacts), "file"},
 		{len(wi.Plans), "plan"}, {len(wi.Findings), "finding"}, {len(wi.Observations), "observation"}, {len(wi.Reviews), "review"},
 	} {
 		switch {

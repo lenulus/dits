@@ -311,7 +311,8 @@ func TestRefusalsSayWhatToDo(t *testing.T) {
 	p.ok("work", "create", "-t", "T")
 	for want, args := range map[string][]string{
 		"lease the item first":      {"start", "ACME-1"},
-		"start one first":           {"complete", "ACME-1"},
+		"cannot complete: ":         {"complete", "ACME-1"},
+		"so none can fail":          {"fail", "ACME-1", "e"},
 		"use one of: blocks,":       {"link", "ACME-1", "nonsense", "ACME-1"},
 		"use one of: task,":         {"create", "-t", "T", "-k", "nonsense"},
 		"use one of: open,":         {"status", "ACME-1", "nonsense"},
@@ -713,13 +714,13 @@ func TestLeaseNext(t *testing.T) {
 	says("--next only", "work", "lease", "ACME-1", "--kind", "task")
 	says("of kind issue is free now: 0 leased, 1 waiting", "work", "lease", "--next", "--kind", "issue")
 	out := p.ok("work", "lease", "--next")
-	for _, want := range []string{"Leased ACME-2", "First", "The end", "Next: dits work start ACME-2"} {
+	for _, want := range []string{"Leased ACME-2", "First", "The end", "Next: do it, then dits work complete ACME-2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in: %s", want, out)
 		}
 	}
 	says("you still hold the lease on ACME-2", "work", "lease", "--next")
-	p.ok("work", "start", "ACME-2")
+	p.ok("work", "checkpoint", "ACME-2", "Begun")
 	p.ok("work", "lease-release", "ACME-2")
 	// Interrupted work goes first for whoever began it, by priority for others.
 	p.ok("work", "priority", "ACME-1", "critical")
@@ -790,4 +791,69 @@ func TestExitStatusOfOtherWorkflows(t *testing.T) {
 	if out := p.exits(4, "work", "list"); !strings.Contains(out, "ACME-1") {
 		t.Errorf("list: %s", out)
 	}
+}
+
+// Agents claimed an item, did the work and could not complete it, because they
+// had not started an attempt.
+func TestAttemptBeginsWithTheLease(t *testing.T) {
+	p := newProject(t)
+	for _, title := range []string{"A", "B", "C", "D"} {
+		p.ok("work", "create", title)
+	}
+	attempts := func(id string) string {
+		t.Helper()
+		var all []string
+		for _, a := range p.json("work", "show", id)["Attempts"].([]any) {
+			all = append(all, a.(map[string]any)["Status"].(string))
+		}
+		return strings.Join(all, " ")
+	}
+	want := func(id, want string) {
+		t.Helper()
+		if got := attempts(id); got != want {
+			t.Errorf("%s: attempts %q, want %q", id, got, want)
+		}
+	}
+
+	lease := p.json("work", "lease", "ACME-1")
+	want("ACME-1", "running")
+	if out := p.ok("work", "start", "ACME-1"); !strings.Contains(out, "running already") { // as before
+		t.Errorf("start: %s", out)
+	}
+	if got := p.json("work", "complete", "ACME-1", "Done"); got["attempt_id"] != lease["attempt_id"] || got["attempt_id"] == "" {
+		t.Errorf("leased %v, completed %v", lease, got)
+	}
+	want("ACME-1", "completed")
+	if out := p.fails("work", "complete", "ACME-1", "Done"); !strings.Contains(out, "is closed") {
+		t.Errorf("completed twice: %s", out)
+	}
+
+	// After a failure, the next checkpoint or complete begins another one, but a
+	// repeated fail does not.
+	p.ok("work", "lease", "ACME-2")
+	p.ok("work", "fail", "ACME-2", "broke", "--retryable")
+	p.fails("work", "fail", "ACME-2", "broke", "--retryable")
+	want("ACME-2", "failed")
+	p.ok("work", "checkpoint", "ACME-2", "Again")
+	want("ACME-2", "failed running")
+	p.ok("work", "fail", "ACME-2", "broke", "--retryable")
+	p.ok("work", "complete", "ACME-2", "Third time lucky")
+	want("ACME-2", "failed failed completed")
+
+	// What was leased and given back is not interrupted work.
+	p.ok("work", "lease", "ACME-3")
+	p.ok("work", "lease-release", "ACME-3")
+	want("ACME-3", "abandoned")
+	if out := p.ok("work", "inbox"); strings.Contains(out, "ACME-3") {
+		t.Errorf("inbox after release: %s", out)
+	}
+	if out := p.ok("--as", "w1", "work", "lease", "ACME-3"); strings.Contains(out, "take over") {
+		t.Errorf("lease after release: %s", out)
+	}
+
+	// Nor does closing leave an attempt running.
+	p.ok("work", "lease", "ACME-4")
+	p.ok("work", "checkpoint", "ACME-4", "Not needed after all")
+	p.ok("work", "close", "ACME-4")
+	want("ACME-4", "abandoned")
 }

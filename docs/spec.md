@@ -332,6 +332,8 @@ These are often the same actor, but not always. An orchestration agent may emit 
 
 - Multiple attempts per work item, numbered sequentially (1, 2, 3...)
 - Each attempt has a unique AttemptID and number
+- Clients begin an attempt when they lease an item, unless they continue one of their own that was interrupted or the item has a completed attempt that stands
+- Giving up a lease ends its attempt with `execution_abandoned` if it has no checkpoint; with one, the attempt stays, for someone to carry on
 - Checkpoints recorded against current attempt
 - Attempt ends with: `execution_completed`, `execution_failed`, or `execution_abandoned`
 - Completing an attempt does not change the item's status, but the item is no longer ready while that result stands. A `fail`/`partial` eval or a discard of that attempt or its output, a `request_changes`/`reject` review, a `work.reopened`, or a `work.status_set` clears it; a later `pass`, `approve` or retain restores it. Discarding one artifact after another was retained is candidate selection and does not clear it.

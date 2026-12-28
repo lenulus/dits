@@ -83,7 +83,7 @@ dits work detach DEMO-1 art_01...
 
 ## Coordination: Leasing and Execution
 
-This is the agent-native workflow. An agent leases a work item, starts an execution attempt, checkpoints progress, and completes (or fails).
+This is the agent-native workflow. An agent leases a work item, which begins an execution attempt, checkpoints progress, and completes (or fails).
 
 ```bash
 # Create an execution work item
@@ -91,9 +91,6 @@ dits work create --title "Run integration tests" --kind execution
 
 # Lease it (prevents other actors from claiming)
 dits work lease DEMO-1
-
-# Start an attempt
-dits work start DEMO-1
 
 # Record progress
 dits work checkpoint DEMO-1 --summary "Unit tests passed" --progress 0.5

@@ -351,7 +351,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		mcp.WithNumber("duration_secs", mcp.Description("With renew: seconds from now until expiry. Defaults to the kind's lease policy; capped by its maximum")),
 		str("reason", "With release: why, for others to read"))
 
-	onItem("dits_work_start", "Begin an attempt at an item you have leased.",
+	onItem("dits_work_start", "Begin another attempt at an item you have leased, after one failed. The first attempt begins with the lease.",
 		func(ctx context.Context, w *workops.WorkOps, id domain.WorkItemID, req mcp.CallToolRequest) (any, error) {
 			return w.Start(ctx, id)
 		})

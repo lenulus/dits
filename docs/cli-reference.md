@@ -205,7 +205,7 @@ dits work lease <id> [--offline]
 dits work lease --next [--wait[=<duration>]] [--kind <kind>] [--offline]
 ```
 
-Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased, or closed.
+Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased, or closed. This also begins an execution attempt, unless you continue one of your own that was interrupted, or the item is already completed.
 
 `--next` leases the item you should do next, and shows its description, so that you need neither `ready` nor `show`. It takes your own interrupted work first, then what is assigned to you, then the first item of `dits work ready` that is not assigned or handed to someone else. Agents that ask at the same time get different items. It fails, and says why, if you still hold an item, if nothing is free, or if all work is finished.
 
@@ -233,13 +233,15 @@ Extends your active lease to `--duration` from now (default: the kind's lease po
 dits work lease-release <id> [--reason <text>]
 ```
 
+If your attempt has a checkpoint, it stays, and whoever leases the item next is told to carry on from there. Without one, it ends as abandoned.
+
 ### dits work start
 
 ```
 dits work start <id>
 ```
 
-Starts a new execution attempt. Generates a unique AttemptID. Display-order attempt numbers are derived during materialization, not assigned by the client.
+Begins another execution attempt after one failed. The first attempt begins with the lease, so you rarely need this: `checkpoint` and `complete` also begin one if none is running. If one is running, nothing changes. Generates a unique AttemptID. Display-order attempt numbers are derived during materialization, not assigned by the client.
 
 ### dits work complete
 
@@ -247,7 +249,7 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 dits work complete <id> [<summary>] [--keep-open]
 ```
 
-Finishes an item: completes the current execution attempt, closes the item and releases your lease. Requires an active attempt. Items that waited for it are then ready.
+Finishes an item: completes the current execution attempt, closes the item and releases your lease. Requires the lease, unless your attempt was interrupted. Items that waited for it are then ready.
 
 The item stays open, but out of the ready queue, if:
 - its kind requires approvals that it does not have (`dits meta review-policy`), or a requested review has no verdict yet

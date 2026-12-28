@@ -819,6 +819,8 @@ type LeaseResult struct {
 	LeaseID        domain.LeaseID
 	LeaseExpiresAt time.Time
 	DurationSec    int
+	// AttemptID is the attempt now running, "" if the item was completed before.
+	AttemptID domain.AttemptID
 }
 
 // Lease claims an item. If the project has a server, the server decides, unless
@@ -883,11 +885,28 @@ func (e *AllDoneError) Error() string { return e.msg }
 // picker chooses the item to lease.
 type picker func(context.Context) (domain.WorkItemID, error)
 
-func (w *WorkOps) lease(ctx context.Context, pick picker, tries int, offline bool) (*LeaseResult, error) {
+// lease leases an item and begins an attempt at it. Agents would forget to begin
+// one, and without it nobody sees that work was interrupted before a checkpoint.
+func (w *WorkOps) lease(ctx context.Context, pick picker, tries int, offline bool) (res *LeaseResult, err error) {
+	start := w.startHere
 	if w.Proj.Config.ServerURL != "" && !offline {
-		return w.claim(ctx, pick, tries)
+		start = w.Start
+		res, err = w.claim(ctx, pick, tries)
+	} else {
+		res, err = w.leaseHere(ctx, pick)
 	}
-	return w.leaseHere(ctx, pick)
+	if err != nil || res.WorkItem.CompletedAttempt != nil { // leased to close it, say
+		return res, err
+	}
+	// Not part of the claim: servers of earlier versions would refuse that.
+	started, err := start(ctx, res.WorkItem.ID)
+	if err != nil {
+		// The lease stands. Checkpoint and complete begin an attempt if need be.
+		w.Logger().WarnContext(ctx, "could not begin an attempt with the lease", slog.String("work_item_id", string(res.WorkItem.ID)), slog.Any("err", err))
+		return res, nil
+	}
+	res.WorkItem, res.AttemptID = started.WorkItem, started.AttemptID
+	return res, nil
 }
 
 // next chooses the item for LeaseNext, or says why there is none.
@@ -1113,6 +1132,18 @@ func (w *WorkOps) LeaseReleaseDetailed(ctx context.Context, id domain.WorkItemID
 				}
 			}
 
+			// An attempt with a checkpoint stays, for someone to carry on. Else
+			// there is nothing to carry on from: the item was not worked on.
+			if a := wi.Running(); a != nil && a.ActorID == w.ActorID() && (a.LastCheckpoint == nil || wi.Status == domain.ClosedStatus) {
+				why := reason
+				if why == "" {
+					why = "Released without a checkpoint"
+				}
+				if _, err := w.simpleEvent(ctx, id, domain.EventWorkExecutionAbandoned, domain.ExecutionAbandonedPayload{AttemptID: a.AttemptID, Reason: why}, false); err != nil {
+					return nil, err
+				}
+			}
+
 			payload := domain.LeaseReleasedPayload{Reason: reason}
 			if wi.LeaseID != nil {
 				payload.LeaseID = *wi.LeaseID
@@ -1130,16 +1161,30 @@ func (w *WorkOps) LeaseReleaseDetailed(ctx context.Context, id domain.WorkItemID
 	})
 }
 
-// StartResult carries the new attempt ID.
+// StartResult carries the attempt ID.
 type StartResult struct {
 	WorkItem  *domain.WorkItem
 	AttemptID domain.AttemptID
+	Already   bool // the attempt was running before, usually since the lease
 }
 
+// Start begins another attempt at an item that the actor has leased, or returns
+// the one that is running.
 func (w *WorkOps) Start(ctx context.Context, id domain.WorkItemID) (*StartResult, error) {
-	return shared(w, ctx, func(ctx context.Context) (*StartResult, error) {
+	return shared(w, ctx, func(ctx context.Context) (*StartResult, error) { return w.startHere(ctx, id) })
+}
+
+func (w *WorkOps) startHere(ctx context.Context, id domain.WorkItemID) (*StartResult, error) {
+	return locked(w, ctx, func(ctx context.Context) (*StartResult, error) {
+		wi, err := w.getWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if wi.CurrentAttempt != nil && wi.LeaseHolder != nil && *wi.LeaseHolder == w.ActorID() {
+			return &StartResult{WorkItem: wi, AttemptID: *wi.CurrentAttempt, Already: true}, nil
+		}
 		attemptID := domain.NewAttemptID()
-		wi, err := w.simpleEvent(ctx, id, domain.EventWorkExecutionStarted,
+		wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionStarted,
 			domain.ExecutionStartedPayload{AttemptID: attemptID}, false)
 		if err != nil {
 			return nil, err
@@ -1148,9 +1193,29 @@ func (w *WorkOps) Start(ctx context.Context, id domain.WorkItemID) (*StartResult
 	})
 }
 
+// attempt returns the running attempt, beginning one if the last one failed, or
+// if an earlier version of dits leased the item. That needs the lease.
+func (w *WorkOps) attempt(ctx context.Context, wi *domain.WorkItem, action string) (domain.AttemptID, error) {
+	if wi.CurrentAttempt != nil {
+		return *wi.CurrentAttempt, nil
+	}
+	if wi.Status == domain.ClosedStatus {
+		return "", fmt.Errorf("%s is closed: the work is done", DisplayID(wi))
+	}
+	if wi.LeaseHolder == nil {
+		return "", fmt.Errorf("cannot %s: no active lease; lease the item first", action)
+	}
+	started, err := w.startHere(ctx, wi.ID)
+	if err != nil {
+		return "", err
+	}
+	return started.AttemptID, nil
+}
+
 // CompleteResult says whether completing an item also closed it.
 type CompleteResult struct {
-	WorkItem *domain.WorkItem
+	WorkItem  *domain.WorkItem
+	AttemptID domain.AttemptID
 	// OpenBecause is why the item is not closed, or "" if it is.
 	OpenBecause string
 	// CanClose is whether Close would work now, once the result is accepted.
@@ -1166,15 +1231,16 @@ func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary st
 			if err != nil {
 				return nil, err
 			}
-			if wi.CurrentAttempt == nil {
-				return nil, fmt.Errorf("no active attempt; start one first")
-			}
-			wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
-				domain.ExecutionCompletedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary}, false)
+			attemptID, err := w.attempt(ctx, wi, "complete")
 			if err != nil {
 				return nil, err
 			}
-			res := &CompleteResult{OpenBecause: whyNotClose(wi, meta, keepOpen), CanClose: checkClosable(wi, meta) == nil}
+			wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
+				domain.ExecutionCompletedPayload{AttemptID: attemptID, Summary: summary}, false)
+			if err != nil {
+				return nil, err
+			}
+			res := &CompleteResult{AttemptID: attemptID, OpenBecause: whyNotClose(wi, meta, keepOpen), CanClose: checkClosable(wi, meta) == nil}
 			if res.OpenBecause == "" && wi.Status != domain.ClosedStatus {
 				if wi, err = w.Close(ctx, id); err != nil {
 					return nil, fmt.Errorf("the attempt is completed, but the item could not be closed: %w", err)
@@ -1248,7 +1314,8 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 				return nil, err
 			}
 			if wi == nil || wi.CurrentAttempt == nil {
-				return nil, fmt.Errorf("no active attempt; start one first")
+				// Not begun here: a repeated fail would then count as another failure.
+				return nil, fmt.Errorf("no attempt is running, so none can fail; if the last one ended and you tried again, start one first")
 			}
 			return w.simpleEvent(ctx, id, domain.EventWorkExecutionFailed,
 				domain.ExecutionFailedPayload{AttemptID: *wi.CurrentAttempt, Error: errMsg, Retryable: retryable}, false)
@@ -1265,15 +1332,16 @@ func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary 
 			if err := checkFraction("progress", progress); err != nil {
 				return nil, err
 			}
-			wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+			wi, err := w.getWorkItem(ctx, id)
 			if err != nil {
 				return nil, err
 			}
-			if wi == nil || wi.CurrentAttempt == nil {
-				return nil, fmt.Errorf("no active attempt; start one first")
+			attemptID, err := w.attempt(ctx, wi, "checkpoint")
+			if err != nil {
+				return nil, err
 			}
 			wi, err = w.simpleEvent(ctx, id, domain.EventWorkCheckpointed,
-				domain.CheckpointedPayload{AttemptID: *wi.CurrentAttempt, Summary: summary, Progress: progress}, false)
+				domain.CheckpointedPayload{AttemptID: attemptID, Summary: summary, Progress: progress}, false)
 			if err != nil {
 				return nil, err
 			}
