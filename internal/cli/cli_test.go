@@ -415,3 +415,14 @@ func TestCompletedWorkSaysHowItIsClosed(t *testing.T) {
 		t.Errorf("sync: %s", out)
 	}
 }
+
+func TestFractions(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	for _, v := range []string{"80", "-1", "high", "NaN"} {
+		if out := p.fails("work", "finding", "ACME-1", "x", "--confidence="+v); !strings.Contains(out, "0.8 for 80%") {
+			t.Errorf("%s: %s", v, out)
+		}
+	}
+	p.ok("work", "finding", "ACME-1", "x", "-c", "1")
+}

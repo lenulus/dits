@@ -72,6 +72,10 @@ func setUpErrors(cmd *cobra.Command) {
 }
 
 func flagError(cmd *cobra.Command, err error) error {
+	if strings.Contains(err.Error(), "strconv.ParseFloat") {
+		text, _, _ := strings.Cut(err.Error(), ": strconv.")
+		err = errors.New(text + "; give a number from 0 to 1, e.g. 0.8 for 80%")
+	}
 	// In "dits work claim ACME-1 --for 5m", the unknown command is the mistake.
 	if args := cmd.Flags().Args(); cmd.HasSubCommands() && len(args) > 0 {
 		return unknownCommand(cmd, args[0])

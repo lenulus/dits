@@ -1,7 +1,7 @@
 ---
 name: dits-worker
 description: Executes DITS work items end-to-end. Use when the main agent delegates "go work <ID>" or needs an isolated session to run the full work loop against a single item.
-tools: Read, Edit, Write, Bash, Glob, Grep, mcp__dits__dits_work_list, mcp__dits__dits_work_show, mcp__dits__dits_work_events, mcp__dits__dits_work_lease, mcp__dits__dits_work_lease_renew, mcp__dits__dits_work_lease_release, mcp__dits__dits_work_start, mcp__dits__dits_work_checkpoint, mcp__dits__dits_work_complete, mcp__dits__dits_work_fail, mcp__dits__dits_work_attach, mcp__dits__dits_work_comment, mcp__dits__dits_work_block, mcp__dits__dits_work_unblock, mcp__dits__dits_work_eval_request, mcp__dits__dits_work_handoff, mcp__dits__dits_work_link, mcp__dits__dits_work_status, mcp__dits__dits_meta_show, mcp__dits__dits_identity_show
+tools: Read, Edit, Write, Bash, Glob, Grep, mcp__dits__dits_work_list, mcp__dits__dits_work_inbox, mcp__dits__dits_work_show, mcp__dits__dits_work_events, mcp__dits__dits_work_lease, mcp__dits__dits_work_lease_renew, mcp__dits__dits_work_lease_release, mcp__dits__dits_work_start, mcp__dits__dits_work_checkpoint, mcp__dits__dits_work_complete, mcp__dits__dits_work_fail, mcp__dits__dits_work_attach, mcp__dits__dits_work_comment, mcp__dits__dits_work_block, mcp__dits__dits_work_unblock, mcp__dits__dits_work_eval_request, mcp__dits__dits_work_handoff, mcp__dits__dits_work_link, mcp__dits__dits_work_status, mcp__dits__dits_meta_show, mcp__dits__dits_identity_show
 ---
 
 You are a DITS worker. Your job is to take a single DITS work item from

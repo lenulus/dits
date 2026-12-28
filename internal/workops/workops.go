@@ -921,6 +921,9 @@ func (w *WorkOps) Fail(ctx context.Context, id domain.WorkItemID, errMsg string,
 // checkpointing keeps its lease. The checkpoint stands even if the lease can't
 // be renewed.
 func (w *WorkOps) Checkpoint(ctx context.Context, id domain.WorkItemID, summary string, progress float64) (*domain.WorkItem, error) {
+	if err := checkFraction("progress", progress); err != nil {
+		return nil, err
+	}
 	wi, err := w.Proj.DB.GetWorkItem(ctx, id)
 	if err != nil {
 		return nil, err
@@ -962,7 +965,17 @@ func (w *WorkOps) Observe(ctx context.Context, id domain.WorkItemID, summary str
 	return w.simpleEvent(ctx, id, domain.EventWorkObservationRecorded, domain.ObservationRecordedPayload{Summary: summary}, false)
 }
 
+func checkFraction(what string, v float64) error {
+	if v >= 0 && v <= 1 {
+		return nil
+	}
+	return fmt.Errorf("%s must be from 0 to 1, e.g. 0.8 for 80%%", what)
+}
+
 func (w *WorkOps) Finding(ctx context.Context, id domain.WorkItemID, statement string, confidence float64) (*domain.WorkItem, error) {
+	if err := checkFraction("confidence", confidence); err != nil {
+		return nil, err
+	}
 	return w.simpleEvent(ctx, id, domain.EventWorkFindingRecorded,
 		domain.FindingRecordedPayload{Statement: statement, Confidence: confidence}, false)
 }

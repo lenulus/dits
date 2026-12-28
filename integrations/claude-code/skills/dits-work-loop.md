@@ -10,8 +10,9 @@ work item to completion. Every step maps to a single MCP tool call.
 
 ## The loop
 
-1. **Discover work.** `dits_work_list ready=true` to see unleased,
-   unblocked, open items. Optionally filter by `kind` (e.g. `execution`).
+1. **Discover work.** `dits_work_inbox` shows what is waiting on you:
+   answer that first. Then `dits_work_list ready=true` lists what can be
+   picked up, most important first. Optionally filter by `kind` (e.g. `execution`).
    Use `dits_work_show` to read the full state of a candidate before
    committing.
 2. **Claim it.** `dits_work_lease id=<ID>`. The returned `lease_id`
