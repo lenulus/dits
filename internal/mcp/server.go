@@ -7,7 +7,12 @@
 package mcp
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/lenulus/pf/internal/logging"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -35,11 +40,22 @@ func (c Config) logger() *slog.Logger {
 
 // NewServer constructs an MCPServer with all dits_* tools registered.
 func NewServer(cfg Config) *server.MCPServer {
-	s := server.NewMCPServer(
+	var s *server.MCPServer
+	s = server.NewMCPServer(
 		"dits-mcp",
 		"0.1.0",
 		server.WithToolCapabilities(true),
 		server.WithInstructions(instructions),
+		server.WithToolHandlerMiddleware(func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
+			return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				if t := s.GetTool(req.Params.Name); t != nil {
+					if err := checkArgs(t.Tool, req.GetArguments()); err != nil {
+						return errResult(err)
+					}
+				}
+				return next(ctx, req)
+			}
+		}),
 	)
 	registerTools(s, cfg)
 	return s
@@ -51,6 +67,31 @@ func Serve(cfg Config) error {
 }
 
 // --- helpers for tool construction ---
+
+// checkArgs refuses arguments a tool does not have. Ignoring them would lose
+// what the agent meant to record while reporting success.
+func checkArgs(tool mcp.Tool, args map[string]any) error {
+	names := slices.Sorted(maps.Keys(tool.InputSchema.Properties))
+	var wrong []string
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		if !slices.Contains(names, name) {
+			wrong = append(wrong, "no argument "+name)
+		}
+	}
+	for _, name := range tool.InputSchema.Required {
+		if v, ok := args[name]; !ok || v == nil {
+			wrong = append(wrong, name+" is required")
+		}
+	}
+	if len(wrong) == 0 {
+		return nil
+	}
+	has := "takes no arguments"
+	if len(names) > 0 {
+		has = "takes: " + strings.Join(names, ", ")
+	}
+	return fmt.Errorf("%s; nothing was done. %s %s", strings.Join(wrong, "; "), tool.Name, has)
+}
 
 // newTool is mcp.NewTool for tools that destroy nothing: every change is an
 // event that adds to an item's history. The library assumes the opposite.

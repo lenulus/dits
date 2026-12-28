@@ -64,7 +64,7 @@ var syncCmd = &cobra.Command{
 		fmt.Printf("  Pushed %d events\n", res.Pushed)
 		fmt.Printf("  Pulled %d events\n", res.Pulled)
 		if res.NewSharedIDs > 0 {
-			fmt.Printf("  %d new shared IDs assigned\n", res.NewSharedIDs)
+			fmt.Printf("  New items that got a short ID: %d\n", res.NewSharedIDs)
 		}
 		for _, c := range res.Renumbered {
 			fmt.Printf("  Renumbered %s -> %s: %s\n", c.Old, c.New, c.Title)

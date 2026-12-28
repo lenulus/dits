@@ -391,10 +391,10 @@ func registerTools(s *server.MCPServer, cfg Config) {
 
 	s.AddTool(newTool("dits_work_create",
 		mcp.WithDescription("Create a new work item."),
-		mcp.WithString("title", mcp.Required()),
-		mcp.WithString("body"),
-		mcp.WithString("kind", mcp.DefaultString("task")),
-		mcp.WithArray("labels", mcp.WithStringItems()),
+		mcp.WithString("title", mcp.Description("Short name of the item"), mcp.Required()),
+		mcp.WithString("body", mcp.Description("Details, such as what counts as done")),
+		mcp.WithString("kind", mcp.Description("Kind of work, from the kinds in dits_meta_show"), mcp.DefaultString("task")),
+		mcp.WithArray("labels", mcp.Description("Labels, from those in dits_meta_show"), mcp.WithStringItems()),
 		mcp.WithString("priority", mcp.Description("e.g. low, medium, high, critical")),
 		mcp.WithString("parent", mcp.Description("ID of the item this is part of")),
 		mcp.WithArray("depends_on", mcp.WithStringItems(), mcp.Description("IDs of items that must be done first")),
@@ -466,7 +466,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_lease_release",
 		mcp.WithDescription("Give up your lease before it expires. Completing or closing an item does this by itself."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("reason"),
+		mcp.WithString("reason", mcp.Description("Why, for others to read")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -497,8 +497,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_checkpoint",
 		mcp.WithDescription("Record progress on the current attempt and renew your lease. Check LeaseExpiresAt in the result: the kind's policy may limit renewals."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("summary", mcp.Required()),
-		mcp.WithNumber("progress", mcp.DefaultNumber(0)),
+		mcp.WithString("summary", mcp.Description("What is done and what comes next, enough for someone else to carry on"), mcp.Required()),
+		mcp.WithNumber("progress", mcp.Description("How much is done, from 0 to 1"), mcp.DefaultNumber(0)),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -514,7 +514,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_complete",
 		mcp.WithDescription("Complete the current attempt with a summary of what you did, and release the lease. The item leaves the ready queue but is not closed: close it with dits_work_close once the result is checked. A fail/partial eval, discard or reopen returns it."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("summary"),
+		mcp.WithString("summary", mcp.Description("What you did or found, for others to read")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -530,7 +530,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_fail",
 		mcp.WithDescription("Fail the current attempt, saying why, for whoever tries next. Without retryable, the item leaves the ready queue until it is reopened."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("error", mcp.Required()),
+		mcp.WithString("error", mcp.Description("What went wrong"), mcp.Required()),
 		mcp.WithBoolean("retryable", mcp.Description("True if another attempt could succeed. If false (the default), the item leaves the ready queue until it is reopened.")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -547,7 +547,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_observe",
 		mcp.WithDescription("Record an investigation observation."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("summary", mcp.Required()),
+		mcp.WithString("summary", mcp.Description("What you did or found, for others to read"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -563,8 +563,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_finding",
 		mcp.WithDescription("Record an investigation finding with a confidence score."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("statement", mcp.Required()),
-		mcp.WithNumber("confidence", mcp.DefaultNumber(0.5)),
+		mcp.WithString("statement", mcp.Description("What you conclude"), mcp.Required()),
+		mcp.WithNumber("confidence", mcp.Description("How sure you are, from 0 to 1"), mcp.DefaultNumber(0.5)),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -613,10 +613,10 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_eval_request",
 		mcp.WithDescription("Request a machine evaluation on an attempt/artifact/work item."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("scope", mcp.Required()),
+		mcp.WithString("scope", mcp.Description("What to look at or judge"), mcp.Required()),
 		mcp.WithString("subject_kind", mcp.Description("attempt | artifact | work_item | finding | plan")),
 		mcp.WithString("subject", mcp.Description("Subject reference")),
-		mcp.WithString("rubric_ref"),
+		mcp.WithString("rubric_ref", mcp.Description("Where the criteria are, if written down")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -637,12 +637,12 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_eval_complete",
 		mcp.WithDescription("Complete an eval with a verdict and optional metrics."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("eval_id", mcp.Required()),
+		mcp.WithString("eval_id", mcp.Description("Eval ID, from dits_work_eval_request or dits_work_show"), mcp.Required()),
 		mcp.WithString("verdict", mcp.Required(), mcp.Description("pass | fail | partial")),
-		mcp.WithString("subject_kind"),
-		mcp.WithString("subject"),
-		mcp.WithString("rubric_ref"),
-		mcp.WithString("summary"),
+		mcp.WithString("subject_kind", mcp.Description("attempt, artifact or work_item")),
+		mcp.WithString("subject", mcp.Description("ID of the attempt, artifact or work item")),
+		mcp.WithString("rubric_ref", mcp.Description("Where the criteria are, if written down")),
+		mcp.WithString("summary", mcp.Description("What you did or found, for others to read")),
 		mcp.WithString("metrics_json", mcp.Description("Metrics as inline JSON string")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -674,10 +674,10 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_retain",
 		mcp.WithDescription("Mark an output (attempt/artifact) as the retained result."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("subject", mcp.Required()),
-		mcp.WithString("subject_kind", mcp.Required()),
-		mcp.WithString("reason"),
-		mcp.WithString("eval_ref"),
+		mcp.WithString("subject", mcp.Description("ID of the attempt, artifact or work item"), mcp.Required()),
+		mcp.WithString("subject_kind", mcp.Description("attempt, artifact or work_item"), mcp.Required()),
+		mcp.WithString("reason", mcp.Description("Why, for others to read")),
+		mcp.WithString("eval_ref", mcp.Description("Eval this decision rests on")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -698,9 +698,9 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_discard",
 		mcp.WithDescription("Mark an output as discarded/superseded."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("subject", mcp.Required()),
-		mcp.WithString("subject_kind", mcp.Required()),
-		mcp.WithString("reason"),
+		mcp.WithString("subject", mcp.Description("ID of the attempt, artifact or work item"), mcp.Required()),
+		mcp.WithString("subject_kind", mcp.Description("attempt, artifact or work_item"), mcp.Required()),
+		mcp.WithString("reason", mcp.Description("Why, for others to read")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -720,8 +720,8 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_handoff",
 		mcp.WithDescription("Offer a work item to another actor, who accepts or rejects it."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("to", mcp.Required()),
-		mcp.WithString("context", mcp.Required()),
+		mcp.WithString("to", mcp.Description("Actor ID"), mcp.Required()),
+		mcp.WithString("context", mcp.Description("What the other actor needs to know"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -742,7 +742,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_link",
 		mcp.WithDescription("Add a relation (depends_on, relates_to, etc.) between work items."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("type", mcp.Required()),
+		mcp.WithString("type", mcp.Description("depends_on, blocks, child_of, relates_to or another relation type"), mcp.Required()),
 		mcp.WithString("target", mcp.Required(), mcp.Description("Target work item ID or shared ID")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
@@ -763,7 +763,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_status",
 		mcp.WithDescription("Move a work item to another status of its workflow. To claim an item use dits_work_lease, and to finish it dits_work_complete and dits_work_close."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("status", mcp.Required()),
+		mcp.WithString("status", mcp.Description("New status, from the workflow in dits_meta_show"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		wi, err := w.ResolveWorkItem(ctx, req.GetString("id", ""))
 		if err != nil {
@@ -779,7 +779,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_assign",
 		mcp.WithDescription("Make an actor responsible for a work item. This does not claim it: use dits_work_lease for that."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("actor", mcp.Required()),
+		mcp.WithString("actor", mcp.Description("Actor ID; yours is in dits_identity_show"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -795,7 +795,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_comment",
 		mcp.WithDescription("Add a comment to a work item."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("body", mcp.Required()),
+		mcp.WithString("body", mcp.Description("Text of the comment"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -811,7 +811,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_block",
 		mcp.WithDescription("Mark a work item as blocked."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("reason", mcp.Required()),
+		mcp.WithString("reason", mcp.Description("Why, for others to read"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
@@ -827,7 +827,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_unblock",
 		mcp.WithDescription("Unblock a work item."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("reason"),
+		mcp.WithString("reason", mcp.Description("Why, for others to read")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {

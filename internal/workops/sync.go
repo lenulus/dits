@@ -43,7 +43,7 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 		serverURL = proj.Config.ServerURL
 	}
 	if serverURL == "" {
-		return nil, fmt.Errorf("no server URL configured; use --server or run 'dits remote set <url>'")
+		return nil, fmt.Errorf("no server URL configured, so your work is only on this machine; if it should be shared, someone must run 'dits remote set <url>'")
 	}
 	if proj.Config.ServerURL == "" {
 		proj.Config.ServerURL = serverURL

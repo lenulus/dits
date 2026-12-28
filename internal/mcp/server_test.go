@@ -150,3 +150,35 @@ func contentString(res *mcp.CallToolResult) string {
 	}
 	return b.String()
 }
+
+func TestArgumentsAreChecked(t *testing.T) {
+	tool := newTool("t", mcp.WithString("id", mcp.Required()), mcp.WithString("summary"))
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"id": "A-1", "summary": "x"}, ""},
+		{map[string]any{"id": "A-1"}, ""},
+		{map[string]any{"id": "A-1", "message": "x"}, "no argument message"},
+		{map[string]any{"summary": "x"}, "id is required"},
+		{nil, "id is required"},
+	} {
+		err := checkArgs(tool, c.args)
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: got %v, want %q", c.args, err, c.want)
+		}
+	}
+}
+
+func TestToolSchemas(t *testing.T) {
+	for name, tool := range NewServer(Config{}).ListTools() {
+		if tool.Tool.Annotations.DestructiveHint == nil || *tool.Tool.Annotations.DestructiveHint {
+			t.Errorf("%s is marked destructive", name)
+		}
+		for arg, p := range tool.Tool.InputSchema.Properties {
+			if d, _ := p.(map[string]any)["description"].(string); d == "" && arg != "id" {
+				t.Errorf("%s: argument %s has no description", name, arg)
+			}
+		}
+	}
+}
