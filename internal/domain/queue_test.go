@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -72,5 +73,40 @@ func TestIsDoneFollowsTheKindsWorkflow(t *testing.T) {
 	meta := &cfg
 	for status, want := range map[string]bool{"pending": false, "active": false, "completed": true, "failed": true} {
 		assert.Equal(t, want, meta.IsDone(&WorkItem{Kind: "execution", Status: status}), status)
+	}
+}
+
+func TestReadyFor(t *testing.T) {
+	cfg := DefaultMetaConfig("P")
+	item := func(id string, change func(*WorkItem)) WorkItem {
+		wi := WorkItem{ID: WorkItemID(id), Kind: "task", Status: "open", Priority: "medium"}
+		if change != nil {
+			change(&wi)
+		}
+		return wi
+	}
+	running := func(by ActorID) func(*WorkItem) {
+		return func(wi *WorkItem) {
+			id := AttemptID("atp_" + string(wi.ID))
+			wi.CurrentAttempt = &id
+			wi.Attempts = []ExecutionAttempt{{AttemptID: id, ActorID: by}}
+		}
+	}
+	items := []WorkItem{
+		item("free", nil),
+		item("urgent", func(wi *WorkItem) { wi.Priority = "critical" }),
+		item("theirs", func(wi *WorkItem) { wi.Assignees = []ActorID{"other"}; wi.Priority = "critical" }),
+		item("handed over", func(wi *WorkItem) { wi.Handoffs = []Handoff{{To: "other", Status: DecisionPending}} }),
+		item("both", func(wi *WorkItem) { wi.Assignees = []ActorID{"other", "me"} }),
+		item("their interrupted", running("other")),
+		item("my interrupted", running("me")),
+	}
+	var got []string
+	for _, wi := range NewQueue(items, &cfg).ReadyFor("me", items) {
+		got = append(got, string(wi.ID))
+	}
+	want := []string{"my interrupted", "both", "urgent", "free", "their interrupted"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

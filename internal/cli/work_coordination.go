@@ -3,20 +3,31 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/lenulus/pf/internal/domain"
+	"github.com/lenulus/pf/internal/workops"
 	"github.com/spf13/cobra"
 )
 
 var workLeaseCmd = &cobra.Command{
-	Use:        "lease <id>",
+	Use:        "lease <id> | --next",
 	Short:      "Claim an item so nobody else works on it, until the lease expires",
-	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.\n\nIf the project has a server, the server grants the lease, so nobody else can have it. This command, and those that start, checkpoint, finish or release work, sync by themselves.",
+	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.\n\nIf the project has a server, the server grants the lease, so nobody else can have it. This command, and those that start, checkpoint, finish or release work, sync by themselves.\n\nWith --next, you get the item to do next and its description: your own interrupted work first, then what is assigned to you, then the first of dits work ready that is not meant for someone else. Agents that ask at the same time get different items. It fails if you still hold another item, or if nothing is free.",
 	SuggestFor: []string{"claim", "take", "acquire", "pick"},
-	Args:       cobra.ExactArgs(1),
+	Args: func(cmd *cobra.Command, args []string) error {
+		if next, _ := cmd.Flags().GetBool("next"); next != (len(args) == 0) || len(args) > 1 {
+			return errors.New("give either the ID of one item, or --next for the one to do next")
+		}
+		if cmd.Flags().Changed("kind") && len(args) > 0 {
+			return errors.New("--kind goes with --next only")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -24,12 +35,17 @@ var workLeaseCmd = &cobra.Command{
 		}
 		defer w.Shutdown()
 		ctx := context.Background()
-		wi, err := w.ResolveWorkItem(ctx, args[0])
-		if err != nil {
-			return err
-		}
 		offline, _ := cmd.Flags().GetBool("offline")
-		res, err := w.Lease(ctx, wi.ID, offline)
+		var res *workops.LeaseResult
+		if len(args) == 0 {
+			kind, _ := cmd.Flags().GetString("kind")
+			res, err = w.LeaseNext(ctx, kind, offline)
+		} else {
+			var wi *domain.WorkItem
+			if wi, err = w.ResolveWorkItem(ctx, args[0]); err == nil {
+				res, err = w.Lease(ctx, wi.ID, offline)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -37,8 +53,18 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return report(cmd, res.WorkItem, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s",
-			workItemDisplayID(res.WorkItem), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), afterLease(res.Before, who))
+		fields := map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}
+		about := ""
+		if len(args) == 0 { // the caller does not know the item yet
+			q, err := w.Queue(ctx)
+			if err != nil {
+				return err
+			}
+			fields["item"] = workops.ItemView{Item: *res.WorkItem, Queue: q}
+			about = describe(res.WorkItem)
+		}
+		return report(cmd, res.WorkItem, fields, "Leased %s until %s, %s from now (a checkpoint renews it)\n%s%s",
+			workItemDisplayID(res.WorkItem), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), about, afterLease(res.Before, who))
 	},
 }
 
@@ -541,6 +567,8 @@ var workDiscardCmd = &cobra.Command{
 }
 
 func init() {
+	workLeaseCmd.Flags().Bool("next", false, "Lease the item you should do next, and show it")
+	workLeaseCmd.Flags().StringP("kind", "k", "", "With --next: only items of this kind")
 	workLeaseCmd.Flags().Bool("offline", false, "Lease without asking the server; someone else may do the same")
 	workCmd.AddCommand(workLeaseCmd)
 	workCmd.AddCommand(workLeaseRenewCmd)
@@ -654,4 +682,16 @@ func afterLease(before *domain.WorkItem, who *domain.People) string {
 		return fmt.Sprintf("Your attempt was interrupted and goes on now; there is no need to start it again.\n%sNext: dits work checkpoint or complete %s\n", last, id)
 	}
 	return fmt.Sprintf("You take over from %s, who was interrupted.\n%sNext: dits work start %s\n", who.Show(a.ActorID), last, id)
+}
+
+// describe gives an item's title, its whole description and what else it holds.
+func describe(wi *domain.WorkItem) string {
+	text := fmt.Sprintf("\n%s: %s (%s, %s)\n", workItemDisplayID(wi), wi.Title, wi.Kind, wi.Priority)
+	if strings.TrimSpace(wi.Body) != "" {
+		text += indent(wi.Body) + "\n"
+	}
+	if more := moreAbout(wi, false); more != "" {
+		text += fmt.Sprintf("More in dits work show %s: %s\n", workItemDisplayID(wi), more)
+	}
+	return text + "\n"
 }

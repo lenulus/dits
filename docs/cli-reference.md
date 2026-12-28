@@ -190,9 +190,12 @@ A main text shown as an argument, such as the summary of `checkpoint`, can also 
 
 ```
 dits work lease <id> [--offline]
+dits work lease --next [--kind <kind>] [--offline]
 ```
 
 Leases a work item. Duration determined by meta lease policy for the work kind (default 1800s). Fails if already leased, or closed.
+
+`--next` leases the item you should do next, and shows its description, so that you need neither `ready` nor `show`. It takes your own interrupted work first, then what is assigned to you, then the first item of `dits work ready` that is not assigned or handed to someone else. Agents that ask at the same time get different items. It fails, and says why, if you still hold an item, if nothing is free, or if all work is finished.
 
 If the project has a server, this command syncs, and the server decides who gets the lease: of several that ask at once, one succeeds. If the server cannot be reached, the command fails. `--offline` leases anyway, but someone else may then do the same work; after a sync, one of the leases wins.
 

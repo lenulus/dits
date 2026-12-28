@@ -816,14 +816,75 @@ type LeaseResult struct {
 // Lease claims an item. If the project has a server, the server decides, unless
 // offline is set: then someone else may lease the item at the same time.
 func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID, offline bool) (*LeaseResult, error) {
-	if w.Proj.Config.ServerURL != "" && !offline {
-		return w.claim(ctx, id)
-	}
-	return w.leaseHere(ctx, id)
+	return w.lease(ctx, func(context.Context) (domain.WorkItemID, error) { return id, nil }, 5, offline)
 }
 
-func (w *WorkOps) leaseHere(ctx context.Context, id domain.WorkItemID) (*LeaseResult, error) {
+// LeaseNext leases the item that the actor should do next, of one kind if kind
+// is not "". Several that ask at once get different items. It is for work on
+// one item at a time, so it refuses if the actor still holds another.
+func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool) (*LeaseResult, error) {
+	// Each time someone else gets there first, that is one item less to ask for.
+	return w.lease(ctx, func(ctx context.Context) (domain.WorkItemID, error) { return w.next(ctx, kind) }, 100, offline)
+}
+
+// picker chooses the item to lease.
+type picker func(context.Context) (domain.WorkItemID, error)
+
+func (w *WorkOps) lease(ctx context.Context, pick picker, tries int, offline bool) (*LeaseResult, error) {
+	if w.Proj.Config.ServerURL != "" && !offline {
+		return w.claim(ctx, pick, tries)
+	}
+	return w.leaseHere(ctx, pick)
+}
+
+// next chooses the item for LeaseNext, or says why there is none.
+func (w *WorkOps) next(ctx context.Context, kind string) (domain.WorkItemID, error) {
+	q, err := w.Queue(ctx)
+	if err != nil {
+		return "", err
+	}
+	var open []domain.WorkItem
+	leased := 0
+	for _, wi := range q.Items() {
+		if q.IsDone(&wi) {
+			continue
+		}
+		if wi.LeaseHolder != nil {
+			if *wi.LeaseHolder == w.ActorID() && wi.CompletedAttempt == nil {
+				return "", fmt.Errorf("you still hold the lease on %s: finish it, or give it back with lease-release. If that was another agent in this folder, act under a name of your own: --as <name>, or %s", ItemRef(&wi), project.AgentEnv)
+			}
+		}
+		if kind == "" || wi.Kind == kind {
+			open = append(open, wi)
+			if wi.LeaseHolder != nil {
+				leased++
+			}
+		}
+	}
+	if mine := q.ReadyFor(w.ActorID(), open); len(mine) > 0 {
+		return mine[0].ID, nil
+	}
+	of := ""
+	if kind != "" {
+		of = " of kind " + kind
+	}
+	if len(open) == 0 {
+		return "", fmt.Errorf("there is no unfinished work%s, so nothing to wait for", of)
+	}
+	others := len(q.Ready(open))
+	text := fmt.Sprintf("nothing%s is free now: %d leased, %d waiting for something", of, leased, len(open)-leased-others)
+	if others > 0 {
+		text += fmt.Sprintf(", %d meant for others", others)
+	}
+	return "", errors.New(text + ". Try again later; see who and what with: dits work list")
+}
+
+func (w *WorkOps) leaseHere(ctx context.Context, pick picker) (*LeaseResult, error) {
 	return locked(w, ctx, func(ctx context.Context) (*LeaseResult, error) {
+		id, err := pick(ctx)
+		if err != nil {
+			return nil, err
+		}
 		res, events, err := w.newLease(ctx, id)
 		if err != nil {
 			return nil, err

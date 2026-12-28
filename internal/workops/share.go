@@ -57,11 +57,14 @@ func (w *WorkOps) notify(format string, args ...any) {
 
 // claim gets a lease from the server, so that nobody else can have it, and then
 // records it here.
-func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult, error) {
+//
+// It asks pick for the item each time it has synced, up to tries times: others
+// may change the item between the sync and the claim.
+func (w *WorkOps) claim(ctx context.Context, pick picker, tries int) (*LeaseResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, shareTimeout)
 	defer cancel()
 	unreachable := func(err error) error {
-		return fmt.Errorf("the server did not grant the lease: %w. To work without it, use --offline: someone else may then do the same work", err)
+		return fmt.Errorf("the server did not grant the lease: %w. To work without it, use --offline: someone else may then do the same work, or may have finished it already", err)
 	}
 	token, err := w.Proj.RemoteToken(w.Proj.Config.ServerURL)
 	if err != nil {
@@ -69,12 +72,21 @@ func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 	}
 	client := dsync.NewClient(w.Proj.Config.ServerURL).WithToken(token)
 
-	// Others may change the item between the sync and the claim.
-	for range 5 {
+	for range tries {
 		if err := w.syncQuietly(ctx, 0); err != nil {
 			return nil, unreachable(err)
 		}
-		res, events, err := w.newLease(ctx, id)
+		var events []domain.Event
+		// Under the lock, so that another agent here cannot lease the item
+		// between looking at it and at its history.
+		res, err := locked(w, ctx, func(ctx context.Context) (res *LeaseResult, err error) {
+			id, err := pick(ctx)
+			if err != nil {
+				return nil, err
+			}
+			res, events, err = w.newLease(ctx, id)
+			return res, err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +108,7 @@ func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 			continue
 		case errors.Is(err, dsync.ErrClaimUnsupported):
 			w.notify("This server is too old to grant leases, so someone else may lease the same item at the same time.")
-			return shared(w, ctx, func(ctx context.Context) (*LeaseResult, error) { return w.leaseHere(ctx, id) })
+			return shared(w, ctx, func(ctx context.Context) (*LeaseResult, error) { return w.leaseHere(ctx, pick) })
 		case errors.As(err, new(*dsync.StatusError)):
 			return nil, fmt.Errorf("the server refused the lease: %w", err)
 		case err != nil:
@@ -106,11 +118,11 @@ func (w *WorkOps) claim(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 			if err := dsync.NewEngine(w.Proj.DB).Ingest(ctx, events); err != nil {
 				return nil, fmt.Errorf("the server granted the lease, but it could not be stored here (dits sync gets it): %w", err)
 			}
-			return w.Proj.DB.GetWorkItem(ctx, id)
+			return w.Proj.DB.GetWorkItem(ctx, res.Before.ID)
 		})
 		return res, err
 	}
-	return nil, errors.New("others keep changing this item; try again, or choose another")
+	return nil, errors.New("others keep getting there first; try again")
 }
 
 // Refresh syncs, if the project has a server, so that what is shown next is

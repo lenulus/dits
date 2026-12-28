@@ -48,7 +48,7 @@ var workInboxCmd = &cobra.Command{
 			return printJSON(out)
 		}
 		if len(asks) == 0 {
-			fmt.Println("Nothing is waiting on you. For new work: dits work ready")
+			fmt.Println("Nothing is waiting on you. For new work: dits work lease --next, or choose from: dits work ready")
 			return nil
 		}
 		for i, a := range asks {

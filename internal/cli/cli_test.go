@@ -655,3 +655,43 @@ func TestReadySaysEnoughToStart(t *testing.T) {
 		t.Errorf("json: %v, %d items", err, len(items))
 	}
 }
+
+func TestLeaseNext(t *testing.T) {
+	p := newProject(t)
+	says := func(want string, args ...string) {
+		t.Helper()
+		if out := p.fails(args...); !strings.Contains(out, want) {
+			t.Errorf("%v: %s", args, out)
+		}
+	}
+	says("no unfinished work", "work", "lease", "--next")
+	p.ok("work", "create", "Later", "--priority", "low")
+	p.ok("work", "create", "First", "--priority", "high", "--body", strings.Repeat("Read all of this.\n", 20)+"The end")
+	p.ok("work", "create", "Bug", "--kind", "issue", "--depends-on", "ACME-2")
+
+	says("either", "work", "lease")
+	says("either", "work", "lease", "ACME-1", "--next")
+	says("--next only", "work", "lease", "ACME-1", "--kind", "task")
+	says("of kind issue is free now: 0 leased, 1 waiting", "work", "lease", "--next", "--kind", "issue")
+	out := p.ok("work", "lease", "--next")
+	for _, want := range []string{"Leased ACME-2", "First", "The end", "Next: dits work start ACME-2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in: %s", want, out)
+		}
+	}
+	says("you still hold the lease on ACME-2", "work", "lease", "--next")
+	p.ok("work", "start", "ACME-2")
+	p.ok("work", "lease-release", "ACME-2")
+	// Interrupted work goes first for whoever began it, by priority for others.
+	p.ok("work", "priority", "ACME-1", "critical")
+	if got := p.json("--as", "w1", "work", "lease", "--next"); got["id"] != "ACME-1" || got["item"].(map[string]any)["Title"] != "Later" {
+		t.Errorf("w1 got %v", got)
+	}
+	if out := p.ok("work", "lease", "--next"); !strings.Contains(out, "Leased ACME-2") || !strings.Contains(out, "goes on now") {
+		t.Errorf("own work: %s", out)
+	}
+	says("nothing is free now: 2 leased, 1 waiting", "--as", "w2", "work", "lease", "--next")
+	p.ok("work", "complete", "ACME-2", "x")
+	p.ok("work", "assign", "ACME-3", "w1")
+	says("1 meant for others", "--as", "w2", "work", "lease", "--next")
+}

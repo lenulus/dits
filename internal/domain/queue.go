@@ -256,3 +256,27 @@ func (wi *WorkItem) LastCheckpoint() string {
 	}
 	return ""
 }
+
+// ReadyFor returns what an actor should pick up, the first item first: their own
+// interrupted work, then what is assigned to them, then the rest as Ready has
+// it. Items meant for others, by assignment or a pending handoff, are left out.
+func (q *Queue) ReadyFor(me ActorID, items []WorkItem) []WorkItem {
+	rank := func(wi *WorkItem) int {
+		if a := wi.Interrupted(); a != nil && a.ActorID == me {
+			return 0
+		}
+		if slices.Contains(wi.Assignees, me) {
+			return 1
+		}
+		return 2
+	}
+	out := slices.DeleteFunc(q.Ready(items), func(wi WorkItem) bool {
+		if rank(&wi) < 2 {
+			return false
+		}
+		toOther := slices.ContainsFunc(wi.Handoffs, func(h Handoff) bool { return h.Status == DecisionPending && h.To != me })
+		return len(wi.Assignees) > 0 || toOther
+	})
+	slices.SortStableFunc(out, func(a, b WorkItem) int { return rank(&a) - rank(&b) })
+	return out
+}

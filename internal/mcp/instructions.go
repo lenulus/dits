@@ -6,8 +6,8 @@ const instructions = `DITS tracks work that people and agents share. IDs are sho
 
 To work on an item:
 1. dits_work_inbox: what is waiting on you. Answer that first.
-2. dits_work_list with ready=true: what can be picked up, most important first.
-3. dits_work_lease: claim an item of any kind, so nobody else works on it. The lease expires (see LeaseExpiresAt).
+2. To choose yourself, dits_work_list with ready=true: what can be picked up, most important first.
+3. dits_work_lease: claim an item of any kind, so nobody else works on it. With next=true you get the most important one that is free. The lease expires (see LeaseExpiresAt).
 4. dits_work_start: begin an attempt.
 5. dits_work_checkpoint: record progress; this also renews the lease.
 6. dits_work_complete with what you did, once it is checked and in place: this also closes the item. Or dits_work_fail with why. Either stays visible to whoever comes next. If the item stays open because it needs approval, ask with dits_work_review.

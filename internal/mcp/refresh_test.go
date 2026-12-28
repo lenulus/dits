@@ -71,6 +71,10 @@ func TestShowingItemsSyncsFirst(t *testing.T) {
 		}
 		require.Contains(t, call(tool, args), "For "+tool)
 	}
+	// Everything there is was handed to this actor.
+	require.Contains(t, call("dits_work_lease", map[string]any{"next": true}), "For dits_work_list")
+	require.Contains(t, call("dits_work_lease", map[string]any{"next": true}), "you still hold the lease")
+	require.Contains(t, call("dits_work_lease", map[string]any{"next": true, "id": "ACME-1"}), "not both")
 	ts.Close()
 	require.Contains(t, call("dits_work_list", nil), "may be out of date")
 }

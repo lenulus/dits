@@ -56,7 +56,7 @@ func redactedArgs(args map[string]any) map[string]any {
 		"subject": true, "subject_kind": true, "rubric_ref": true,
 		"eval_id": true, "eval_ref": true, "type": true, "title": true,
 		"server": true, "claimed_by": true, "blocked": true,
-		"include_closed": true, "ready": true, "retryable": true,
+		"include_closed": true, "ready": true, "next": true, "retryable": true,
 		"progress": true, "confidence": true, "duration_secs": true,
 		"plan_id": true, "handoff_id": true, "review_id": true,
 	}
@@ -457,15 +457,31 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_work_lease",
-		mcp.WithDescription("Claim a work item of any kind, so nobody else works on it, until LeaseExpiresAt. Do this before working on it. If an attempt of yours was interrupted, it goes on: do not start again."),
-		mcp.WithString("id", mcp.Required()),
+		mcp.WithDescription("Claim a work item of any kind, so nobody else works on it, until LeaseExpiresAt. Do this before working on it. If an attempt of yours was interrupted, it goes on: do not start again. Give id or next."),
+		mcp.WithString("id", mcp.Description("Work item ID or shared ID")),
+		mcp.WithBoolean("next", mcp.Description("Lease the item you should do next: your own interrupted or assigned work, else the most important one that is free. Agents that ask at once get different items")),
+		mcp.WithString("kind", mcp.Description("With next: only items of this kind")),
 		mcp.WithBoolean("offline", mcp.Description("Lease without asking the server, if it cannot be reached; someone else may then do the same work")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		kind, offline := req.GetString("kind", ""), req.GetBool("offline", false)
+		if req.GetBool("next", false) {
+			if req.GetString("id", "") != "" {
+				return mcp.NewToolResultError("give either id or next, not both"), nil
+			}
+			res, err := w.LeaseNext(ctx, kind, offline)
+			if err != nil {
+				return errResult(err)
+			}
+			return jsonResult(res)
+		}
+		if kind != "" {
+			return mcp.NewToolResultError("kind goes with next only"), nil
+		}
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		res, err := w.Lease(ctx, id, req.GetBool("offline", false))
+		res, err := w.Lease(ctx, id, offline)
 		if err != nil {
 			return errResult(err)
 		}

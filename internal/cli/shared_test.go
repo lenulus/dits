@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +230,70 @@ func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("waited %s", d)
+	}
+}
+
+// Agents that ask at the same moment must all get work, and each their own.
+func TestLeaseNextGivesEachAnother(t *testing.T) {
+	const agents, items = 6, 4
+	run := func(t *testing.T, ps []cliProject, args func(i int) []string) {
+		type result struct {
+			id, errOut string
+			err        error
+		}
+		results := make(chan result, agents)
+		for i := range agents {
+			go func() {
+				out, errOut, err := ps[i%len(ps)].run(args(i)...)
+				var got struct{ ID string }
+				if err == nil {
+					err = json.Unmarshal([]byte(out), &got)
+				}
+				results <- result{got.ID, errOut, err}
+			}()
+		}
+		got := map[string]int{}
+		for range agents {
+			r := <-results
+			if r.err == nil {
+				got[r.id]++
+			} else if !strings.Contains(r.err.Error()+r.errOut, "nothing is free now: 4 leased, 0 waiting") {
+				t.Errorf("refused: %v %s", r.err, r.errOut)
+			}
+		}
+		if len(got) != items {
+			t.Errorf("leased %v, want %d different items", got, items)
+		}
+		for id, n := range got {
+			if n > 1 {
+				t.Errorf("%s was leased %d times", id, n)
+			}
+		}
+	}
+	t.Run("machines", func(t *testing.T) {
+		ts := newServer(t, nil)
+		ps := []cliProject{joined(t, ts.URL)}
+		for range items {
+			ps[0].ok("work", "create", "T")
+		}
+		ps[0].ok("sync")
+		for range agents - 1 {
+			ps = append(ps, joined(t, ts.URL))
+		}
+		run(t, ps, func(int) []string { return []string{"work", "lease", "--next", "--json"} })
+	})
+	for _, server := range []bool{false, true} {
+		t.Run(fmt.Sprintf("one folder, server %v", server), func(t *testing.T) {
+			p := newProject(t)
+			if server {
+				p = joined(t, newServer(t, nil).URL)
+			}
+			for range items {
+				p.ok("work", "create", "T")
+			}
+			run(t, []cliProject{p}, func(i int) []string {
+				return []string{"--as", fmt.Sprintf("w%d", i), "work", "lease", "--next", "--json"}
+			})
+		})
 	}
 }
