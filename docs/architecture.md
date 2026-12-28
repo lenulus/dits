@@ -133,6 +133,8 @@ Operational coordination state (lease ownership, active attempts, blocked flags)
 
 ### Operational Lineage
 
+While `LeaseNext` waits for work, it listens to the server's `GET /api/v2/changes` and looks again at each message (`internal/workops/watch.go`). It never relies on it: it also looks every 30 seconds, or every 2 to 3 if the server is not telling.
+
 If a project has a server, `Lease` asks it for the lease (`POST /api/v1/claim`), so that only one actor gets it. When two actors diverge offline and both lease/execute against the same work item, the merged DAG after sync contains both branches. The reducer deterministically selects one lease lineage as authoritative (via causal ordering tiebreaks). Attempts on the losing lineage are preserved in history but marked as non-authoritative — they don't drive live coordination state (`LeaseHolder`, `CurrentAttempt`). Attempt numbers are derived from authoritative ordering during materialization.
 
 ### Eval vs Review

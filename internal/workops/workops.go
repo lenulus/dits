@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"mime"
 	"os"
 	"path/filepath"
@@ -837,7 +836,8 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID, offline bool)
 // is not "". Several that ask at once get different items. It is for work on
 // one item at a time, so it refuses if the actor still holds another.
 //
-// If nothing is free, it tries again for as long as wait says. It does not wait
+// If nothing is free, it tries again for as long as wait says, each time that the
+// server tells of a change or, without that, every few seconds. It does not wait
 // if there is nothing to wait for, as when all work is finished. If ctx ends
 // while it waits, nobody is there to do the work, so it leaves nothing leased.
 func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait time.Duration) (*LeaseResult, error) {
@@ -853,18 +853,15 @@ func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait
 		w.OnWait(wait)
 	}
 	deadline := time.Now().Add(wait)
+	watchCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	watcher, failed := w.watch(watchCtx, offline), false
 	for {
-		// Not all at the same moment, where many wait.
-		pause := nextPollEvery + rand.N(nextPollEvery/2)
-		if left := time.Until(deadline); left <= 0 {
+		if time.Until(deadline) <= 0 {
 			return nil, err
-		} else if pause > left {
-			pause = left
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(pause):
+		if err := watcher.pause(ctx, deadline, failed); err != nil {
+			return nil, err
 		}
 		// Once asked, the server may grant the lease: see it through, even if ctx
 		// ends, to know what to give back.
@@ -878,14 +875,12 @@ func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait
 			return nil, errors.Join(ctx.Err(), err)
 		}
 		// The server may be away for a moment: that is no reason to stop.
-		if !errors.As(err, new(*NothingFreeError)) && !errors.As(err, new(*unreachableError)) {
+		failed = errors.As(err, new(*unreachableError))
+		if !failed && !errors.As(err, new(*NothingFreeError)) {
 			return res, err
 		}
 	}
 }
-
-// How often LeaseNext looks again while it waits.
-const nextPollEvery = 2 * time.Second
 
 // NothingFreeError means that there is unfinished work, but none to pick up now.
 type NothingFreeError struct{ msg string }

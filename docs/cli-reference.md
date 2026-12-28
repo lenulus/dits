@@ -209,7 +209,7 @@ Leases a work item. Duration determined by meta lease policy for the work kind (
 
 `--next` leases the item you should do next, and shows its description, so that you need neither `ready` nor `show`. It takes your own interrupted work first, then what is assigned to you, then the first item of `dits work ready` that is not assigned or handed to someone else. Agents that ask at the same time get different items. It fails, and says why, if you still hold an item, if nothing is free, or if all work is finished.
 
-With `--wait`, it waits if nothing is free, for up to 100 seconds or for the duration given, as in `--wait=10m` (with the equals sign). It looks again every few seconds, syncing each time, so an agent needs no loop of its own. It returns at once if all work is finished. If time runs out, it fails, and can be run again.
+With `--wait`, it waits if nothing is free, for up to 100 seconds or for the duration given, as in `--wait=10m` (with the equals sign). It looks again as soon as the server says that something changed, or every few seconds if there is no server or it is too old for that, so an agent needs no loop of its own. It returns at once if all work is finished. If time runs out, it fails, and can be run again.
 
 If the project has a server, this command syncs, and the server decides who gets the lease: of several that ask at once, one succeeds. If the server cannot be reached, the command fails. `--offline` leases anyway, but someone else may then do the same work; after a sync, one of the leases wins.
 

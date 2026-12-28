@@ -368,3 +368,55 @@ func TestSyncSaysThatSettingsWereRefused(t *testing.T) {
 		t.Errorf("sync: %s", out)
 	}
 }
+
+// Who waits is told when to look, and otherwise leaves the server alone.
+func TestLeaseNextWaitsWithoutAsking(t *testing.T) {
+	for what, told := range map[string]bool{"told of changes": true, "older server": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			var syncs atomic.Int32
+			ts := newServer(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/api/v1/sync":
+						syncs.Add(1)
+					case r.URL.Path == "/api/v2/changes" && !told:
+						http.NotFound(w, r)
+						return
+					}
+					h.ServeHTTP(w, r)
+				})
+			})
+			a := joined(t, ts.URL)
+			a.ok("work", "create", "First")
+			a.ok("work", "create", "Second", "--depends-on", "ACME-1")
+			a.ok("sync")
+			a.ok("work", "lease", "ACME-1")
+			b := joined(t, ts.URL)
+			done := make(chan string)
+			go func() {
+				out, errOut, _ := b.run("work", "lease", "--next", "--wait")
+				done <- errOut + out
+			}()
+			time.Sleep(1500 * time.Millisecond)
+			before := syncs.Load()
+			time.Sleep(4 * time.Second)
+			if n := syncs.Load() - before; told && n > 0 || !told && n == 0 {
+				t.Errorf("synced %d times while nothing happened", n)
+			}
+			a.ok("work", "complete", "ACME-1", "x")
+			closed := time.Now()
+			select {
+			case out := <-done:
+				if !strings.Contains(out, "Leased ACME-2") {
+					t.Errorf("waited: %s", out)
+				}
+				if d := time.Since(closed); told && d > 6*time.Second {
+					t.Errorf("noticed only after %s", d)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("it went on waiting")
+			}
+		})
+	}
+}
