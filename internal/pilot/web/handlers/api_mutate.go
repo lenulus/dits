@@ -55,8 +55,10 @@ type mutateReq struct {
 	Kind     string `json:"kind"` // log-entry kind, or work kind for create
 
 	// Role bindings.
-	Role  string `json:"role"`
-	Actor string `json:"actor"`
+	Role     string `json:"role"`
+	Actor    string `json:"actor"`
+	FromID   string `json:"fromId"`
+	FromRole string `json:"fromRole"`
 
 	// Classification.
 	Taxonomy string `json:"taxonomy"`
@@ -131,8 +133,16 @@ func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID strin
 		return "", c.Observe(ctx, req.ID, req.Body, obsData(mcp.ObsData{EntryType: req.Kind}))
 
 	case "updateBinding":
-		// A binding edit sets the actor on a role; clearing it unbinds.
-		return "", s.bindOrUnbind(ctx, req.ID, req.Role, req.Actor)
+		// Sets the actor on a role; clearing it unbinds. FromID and FromRole are
+		// where a moved binding was: the new one is made before the old one goes,
+		// so a refusal loses nothing.
+		if err := s.bindOrUnbind(ctx, req.ID, req.Role, req.Actor); err != nil {
+			return "", err
+		}
+		if req.FromID == "" || (req.FromID == req.ID && req.FromRole == req.Role) {
+			return "", nil
+		}
+		return "", s.bindOrUnbind(ctx, req.FromID, req.FromRole, "")
 
 	case "addDep":
 		return "", c.Link(ctx, req.ID, "depends_on", req.Dep)

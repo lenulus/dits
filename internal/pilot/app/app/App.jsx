@@ -74,7 +74,7 @@ function App() {
     queue.current = queue.current.then(async () => {
       try {
         const body = { action, ...payload };
-        for (const k of ['id', 'dep', 'rfcId']) {
+        for (const k of ['id', 'dep', 'rfcId', 'fromId']) {
           if (!(body[k] in realIds.current)) continue;
           body[k] = realIds.current[body[k]];
           if (body[k] === null) return;
@@ -115,7 +115,7 @@ function App() {
       setLog(live.PILOT_LOG || []);
       setDecisions(live.DECISIONS || []);
       setOutcomes(live.OUTCOMES || []);
-      setBindings(live.ROLE_BINDINGS || []);
+      setBindings(bs => [...(live.ROLE_BINDINGS || []), ...bs.filter(b => b._new)]);
       setEvents(live.EVENT_LOG || []);
       setActiveId(id => realIds.current[id] || id);
     } catch (err) {
@@ -129,19 +129,11 @@ function App() {
     setSelectedIds,
     openRecord: (id, kind) => {
       setActiveId(id);
-      if (kind) setActiveKind(kind);
-      else {
-        if (id?.startsWith('PROJ-')) {
-          const m = milestones.find(x => x.id === id);
-          if (m) setActiveKind(m.kind); // 'milestone' or 'rfc'
-          else {
-            const r = rfcs.find(x => x.id === id);
-            if (r) setActiveKind('rfc');
-            else setActiveKind('milestone');
-          }
-        } else if (id?.startsWith('DB-')) setActiveKind('decision');
-        else if (id?.startsWith('OA-')) setActiveKind('outcome');
-      }
+      setActiveKind(kind
+        || (rfcs.some(x => x.id === id) && 'rfc')
+        || (decisions.some(x => x.id === id) && 'decision')
+        || (outcomes.some(x => x.id === id) && 'outcome')
+        || 'milestone');
     },
     closeRecord: () => setActiveId(null),
     updateMilestone: (id, patch) => {
@@ -180,17 +172,22 @@ function App() {
       persist('updateOutcome', { id, patch });
     },
     updateBinding: (id, patch) => {
-      setBindings(bs => bs.map(b => {
-        if (b.id !== id) return b;
-        const next = { ...b, ...patch };
-        // Recompute diagnostic
-        next.diagnostic = computeBindingDiagnostic(next, bindings, milestones);
-        return next;
-      }));
-      const b = bindings.find(x => x.id === id);
-      pushEvent('work.role_bound', b?.milestone || '—', `role=${patch.role || '?'} · actor=${patch.actor || '?'}`);
-      if (!b?.actor && !patch.actor) return; // a new row with nobody in it yet
-      persist('updateBinding', { id: b?.milestone, role: patch.role || b?.role, actor: patch.actor !== undefined ? patch.actor : b?.actor });
+      const prev = bindings.find(x => x.id === id);
+      const next = { ...prev, ...patch };
+      const complete = b => b.milestone && b.role && b.actor;
+      const taken = complete(next) && bindings.find(b => b.id !== id && b.actor && b.milestone === next.milestone && b.role === next.role);
+      if (taken) {
+        notify(`Not saved: ${next.milestone} already has a ${next.role}. Change that row instead.`);
+        return;
+      }
+      next.diagnostic = computeBindingDiagnostic(next, bindings, milestones);
+      const saved = complete(prev);
+      if (saved || complete(next)) delete next._new;
+      setBindings(bs => bs.map(b => b.id === id ? next : b));
+      if (!saved && !complete(next)) return; // a new row, not filled in yet
+      pushEvent('work.role_bound', next.milestone, `role=${next.role} · actor=${next.actor || '—'}`);
+      persist('updateBinding', { id: next.milestone, role: next.role, actor: next.actor || '',
+        ...(saved ? { fromId: prev.milestone, fromRole: prev.role } : {}) }, { thenReload: true });
     },
     addLogEntry: ({ kind, body, milestone }) => {
       const num = (log[0]?.num || 247) + 1;
@@ -228,9 +225,8 @@ function App() {
       persist('newDecision', { title: d.summary }, { tempId: id });
     },
     newBinding: () => {
-      const id = 'rb-' + (bindings.length + 1);
-      const b = { id, milestone:'PROJ-204', role:'reviewer', actor: null };
-      setBindings([...bindings, b]);
+      // Saved once it has a milestone, a role and an actor.
+      setBindings([...bindings, { id: tempIdFor('rb'), milestone: null, role: 'reviewer', actor: null, _new: true }]);
     },
     openAttention: (id, kind, tab) => {
       if (kind === 'milestone') { setView('portfolio'); }

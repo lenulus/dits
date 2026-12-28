@@ -422,7 +422,7 @@ function ActorPicker({ value, commit, cancel, agentOk }) {
   const ref = React.useRef();
   useEffect(() => { if (ref.current) ref.current.focus(); }, []);
   const list = Object.values(window.DATA.ACTORS).filter(a => agentOk || !a.agent)
-    .filter(a => !q || (a.name.toLowerCase().includes(q.toLowerCase()) || a.role.toLowerCase().includes(q.toLowerCase())));
+    .filter(a => !q || (a.id.toLowerCase().includes(q.toLowerCase()) || a.name.toLowerCase().includes(q.toLowerCase()) || a.role.toLowerCase().includes(q.toLowerCase())));
   return (
     <div className="sht-cell is-editing">
       <div className="ap">

@@ -156,3 +156,20 @@ func TestEditsAreSent(t *testing.T) {
 		}
 	}
 }
+
+func TestMoveBinding(t *testing.T) {
+	item := mcp.WorkItem{RoleBindings: []mcp.RoleBinding{{RoleSlug: "pilot", Actor: "ann"}}}
+	const move = `{"action":"updateBinding","id":"B","role":"reviewer","actor":"ann","fromId":"A","fromRole":"pilot"}`
+	for fail, want := range map[string]string{
+		"":     "bind B reviewer ann; unbind A pilot ann",
+		"bind": "bind B reviewer ann", // the old binding stays
+	} {
+		r := &recorder{item: item, fail: fail}
+		if err := dispatch(t, r, move); (err != nil) != (fail != "") {
+			t.Errorf("fail=%q: err = %v", fail, err)
+		}
+		if got := strings.Join(r.calls, "; "); got != want {
+			t.Errorf("fail=%q: got %s, want %s", fail, got, want)
+		}
+	}
+}

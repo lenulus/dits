@@ -790,8 +790,9 @@ function RolesView({ state, actions }) {
       </div>
       <Sheet
         columns={[
-          { key:'milestone', label:'Milestone', width:120, frozen:true, readonly:true,
-            render: v => <span style={{fontFamily:'var(--font-mono)', fontSize:11.5, color:'var(--accent)', fontWeight:500}}>{v}</span> },
+          { key:'milestone', label:'Milestone', width:120, frozen:true, kind:'select',
+            options: state.milestones.map(m => ({ value:m.id, label: m.id + ' · ' + m.title })),
+            render: v => !v ? <span className="placeholder">choose…</span> : <span style={{fontFamily:'var(--font-mono)', fontSize:11.5, color:'var(--accent)', fontWeight:500}}>{v}</span> },
           { key:'role', label:'Role', width:130, kind:'select',
             options: D.ROLES.map(r => ({value:r.slug, label: r.name})),
             render: v => <span className={'dx-pill dx-pill--' + (v === 'pilot' ? 'blue' : v === 'leadership' ? 'plum' : 'neutral')}>{v}</span> },
