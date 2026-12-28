@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // The tests run the real binary, because exit status and what goes to stdout
@@ -294,4 +296,17 @@ func TestRefusalsSayWhatToDo(t *testing.T) {
 	if got := p.fails("work", "list"); !strings.Contains(got, "dits init --project") {
 		t.Errorf("no project: %q", got)
 	}
+}
+
+func TestEveryCommandIsDescribed(t *testing.T) {
+	var check func(c *cobra.Command)
+	check = func(c *cobra.Command) {
+		if c.Short == "" {
+			t.Errorf("%s has no description", c.CommandPath())
+		}
+		for _, sub := range c.Commands() {
+			check(sub)
+		}
+	}
+	check(rootCmd)
 }

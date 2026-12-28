@@ -15,6 +15,14 @@ import (
 var workCmd = &cobra.Command{
 	Use:   "work",
 	Short: "Manage work items",
+	Long: `Manage work items. IDs are short, such as ACME-1. Add --json for output to parse.
+
+To work on an item:
+  dits work ready                          what you can pick up
+  dits work lease ACME-1                   claim it (see: dits work lease --help)
+  dits work start ACME-1                   begin an attempt
+  dits work checkpoint ACME-1 "half done"  record progress and renew the lease
+  dits work complete ACME-1 "what I did"   or: dits work fail ACME-1 "why"`,
 }
 
 // --- Helpers ---
@@ -300,6 +308,7 @@ var workShowCmd = &cobra.Command{
 
 var workCommentCmd = &cobra.Command{
 	Use:        "comment <id>",
+	Short:      "Add a comment",
 	SuggestFor: []string{"note"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -322,8 +331,9 @@ var workCommentCmd = &cobra.Command{
 }
 
 var workCloseCmd = &cobra.Command{
-	Use:  "close <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "close <id>",
+	Short: "Close an item whose result is accepted",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -347,8 +357,9 @@ var workCloseCmd = &cobra.Command{
 }
 
 var workReopenCmd = &cobra.Command{
-	Use:  "reopen <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "reopen <id>",
+	Short: "Put a closed, completed or failed item back in the ready queue",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -373,6 +384,7 @@ var workReopenCmd = &cobra.Command{
 
 var workStatusCmd = &cobra.Command{
 	Use:        "status <id> <status>",
+	Short:      "Move an item to another status its workflow allows",
 	SuggestFor: []string{"update", "set-status", "move", "transition"},
 	Args:       cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -394,8 +406,9 @@ var workStatusCmd = &cobra.Command{
 }
 
 var workLabelAddCmd = &cobra.Command{
-	Use:  "label-add <id> <slug>",
-	Args: cobra.ExactArgs(2),
+	Use:   "label-add <id> <slug>",
+	Short: "Add a label (see: dits meta label list)",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -415,8 +428,9 @@ var workLabelAddCmd = &cobra.Command{
 }
 
 var workLabelRemoveCmd = &cobra.Command{
-	Use:  "label-remove <id> <slug>",
-	Args: cobra.ExactArgs(2),
+	Use:   "label-remove <id> <slug>",
+	Short: "Remove a label",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -436,8 +450,9 @@ var workLabelRemoveCmd = &cobra.Command{
 }
 
 var workAssignCmd = &cobra.Command{
-	Use:  "assign <id> <actor>",
-	Args: cobra.ExactArgs(2),
+	Use:   "assign <id> <actor>",
+	Short: "Assign an item to an actor (does not lease it)",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -457,8 +472,9 @@ var workAssignCmd = &cobra.Command{
 }
 
 var workUnassignCmd = &cobra.Command{
-	Use:  "unassign <id> <actor>",
-	Args: cobra.ExactArgs(2),
+	Use:   "unassign <id> <actor>",
+	Short: "Remove an assignee",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -478,8 +494,9 @@ var workUnassignCmd = &cobra.Command{
 }
 
 var workLinkCmd = &cobra.Command{
-	Use:  "link <id> <type> <target-id>",
-	Args: cobra.ExactArgs(3),
+	Use:   "link <id> <type> <target-id>",
+	Short: "Relate an item to another, e.g. link ACME-1 depends_on ACME-2",
+	Args:  cobra.ExactArgs(3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -503,8 +520,9 @@ var workLinkCmd = &cobra.Command{
 }
 
 var workUnlinkCmd = &cobra.Command{
-	Use:  "unlink <id> <type> <target-id>",
-	Args: cobra.ExactArgs(3),
+	Use:   "unlink <id> <type> <target-id>",
+	Short: "Remove a relation",
+	Args:  cobra.ExactArgs(3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -528,8 +546,9 @@ var workUnlinkCmd = &cobra.Command{
 }
 
 var workAttachCmd = &cobra.Command{
-	Use:  "attach <id> <file>",
-	Args: cobra.ExactArgs(2),
+	Use:   "attach <id> <file>",
+	Short: "Attach a file",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -550,8 +569,9 @@ var workAttachCmd = &cobra.Command{
 }
 
 var workDetachCmd = &cobra.Command{
-	Use:  "detach <id> <artifact-id>",
-	Args: cobra.ExactArgs(2),
+	Use:   "detach <id> <artifact-id>",
+	Short: "Remove an attached file",
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {

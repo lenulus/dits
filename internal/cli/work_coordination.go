@@ -13,6 +13,8 @@ import (
 
 var workLeaseCmd = &cobra.Command{
 	Use:        "lease <id>",
+	Short:      "Claim an item so nobody else works on it, until the lease expires",
+	Long:       "Claim an item so nobody else works on it. The lease lasts 5 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.",
 	SuggestFor: []string{"claim", "take", "acquire", "pick"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -64,6 +66,7 @@ var workLeaseRenewCmd = &cobra.Command{
 
 var workLeaseReleaseCmd = &cobra.Command{
 	Use:        "lease-release <id>",
+	Short:      "Give up your lease before it expires",
 	SuggestFor: []string{"release", "unlease", "unclaim"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,8 +89,9 @@ var workLeaseReleaseCmd = &cobra.Command{
 }
 
 var workStartCmd = &cobra.Command{
-	Use:  "start <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "start <id>",
+	Short: "Begin an attempt at an item you have leased",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -109,6 +113,8 @@ var workStartCmd = &cobra.Command{
 
 var workCompleteCmd = &cobra.Command{
 	Use:        "complete <id>",
+	Short:      "End your attempt as done; the item then awaits review or closing",
+	Long:       "End your attempt as done. The item leaves the ready queue but stays open until it is closed.",
 	SuggestFor: []string{"done", "finish"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -135,8 +141,10 @@ var workCompleteCmd = &cobra.Command{
 }
 
 var workFailCmd = &cobra.Command{
-	Use:  "fail <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "fail <id>",
+	Short: "End your attempt as failed",
+	Long:  "End your attempt as failed. Without --retryable, the item leaves the ready queue until someone reopens it.",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		errMsg, _ := cmd.Flags().GetString("error")
 		retryable, _ := cmd.Flags().GetBool("retryable")
@@ -167,6 +175,8 @@ var workFailCmd = &cobra.Command{
 
 var workCheckpointCmd = &cobra.Command{
 	Use:        "checkpoint <id>",
+	Short:      "Record progress on your attempt; also renews your lease",
+	Long:       "Record progress on your attempt. This also renews your lease; the output gives the time it now expires.",
 	SuggestFor: []string{"progress"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -195,8 +205,9 @@ var workCheckpointCmd = &cobra.Command{
 }
 
 var workBlockCmd = &cobra.Command{
-	Use:  "block <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "block <id>",
+	Short: "Mark an item as unable to proceed",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
 		w, err := openWorkOps()
@@ -217,8 +228,9 @@ var workBlockCmd = &cobra.Command{
 }
 
 var workUnblockCmd = &cobra.Command{
-	Use:  "unblock <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "unblock <id>",
+	Short: "Clear a block",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
 		w, err := openWorkOps()
@@ -239,8 +251,9 @@ var workUnblockCmd = &cobra.Command{
 }
 
 var workObserveCmd = &cobra.Command{
-	Use:  "observe <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "observe <id>",
+	Short: "Record something you noticed",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
 		w, err := openWorkOps()
@@ -261,8 +274,9 @@ var workObserveCmd = &cobra.Command{
 }
 
 var workFindingCmd = &cobra.Command{
-	Use:  "finding <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "finding <id>",
+	Short: "Record a conclusion, with how confident you are",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		statement, _ := cmd.Flags().GetString("statement")
 		confidence, _ := cmd.Flags().GetFloat64("confidence")
@@ -284,8 +298,9 @@ var workFindingCmd = &cobra.Command{
 }
 
 var workPlanCmd = &cobra.Command{
-	Use:  "plan <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "plan <id>",
+	Short: "Propose a plan for someone to accept or reject",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
 		plan, _ := cmd.Flags().GetString("plan")
@@ -312,8 +327,10 @@ var workPlanCmd = &cobra.Command{
 }
 
 var workHandoffCmd = &cobra.Command{
-	Use:  "handoff <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "handoff <id>",
+	Short: "Offer an item to another actor",
+	Long:  "Offer an item to another actor, who answers with handoff-accept or handoff-reject. --to takes their actor ID, which they can see with: dits identity show",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		to, _ := cmd.Flags().GetString("to")
 		ctxText, _ := cmd.Flags().GetString("context")
@@ -336,8 +353,9 @@ var workHandoffCmd = &cobra.Command{
 }
 
 var workReviewCmd = &cobra.Command{
-	Use:  "review <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "review <id>",
+	Short: "Ask for a review by a person",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scope, _ := cmd.Flags().GetString("scope")
 		w, err := openWorkOps()
@@ -359,8 +377,9 @@ var workReviewCmd = &cobra.Command{
 }
 
 var workEvalRequestCmd = &cobra.Command{
-	Use:  "eval-request <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "eval-request <id>",
+	Short: "Ask for an automated evaluation",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scope, _ := cmd.Flags().GetString("scope")
 		subjectRef, _ := cmd.Flags().GetString("subject")
@@ -385,8 +404,9 @@ var workEvalRequestCmd = &cobra.Command{
 }
 
 var workEvalCompleteCmd = &cobra.Command{
-	Use:  "eval-complete <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "eval-complete <id>",
+	Short: "Record the verdict of an evaluation",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		evalID, _ := cmd.Flags().GetString("eval-id")
 		subjectRef, _ := cmd.Flags().GetString("subject")
@@ -432,8 +452,9 @@ var workEvalCompleteCmd = &cobra.Command{
 }
 
 var workRetainCmd = &cobra.Command{
-	Use:  "retain <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "retain <id>",
+	Short: "Accept an output, such as an attempt, as the result",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		subjectRef, _ := cmd.Flags().GetString("subject")
 		subjectKind, _ := cmd.Flags().GetString("subject-kind")
@@ -457,8 +478,9 @@ var workRetainCmd = &cobra.Command{
 }
 
 var workDiscardCmd = &cobra.Command{
-	Use:  "discard <id>",
-	Args: cobra.ExactArgs(1),
+	Use:   "discard <id>",
+	Short: "Reject an output, such as an attempt",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		subjectRef, _ := cmd.Flags().GetString("subject")
 		subjectKind, _ := cmd.Flags().GetString("subject-kind")
@@ -530,7 +552,7 @@ func init() {
 	workPlanCmd.MarkFlagRequired("summary")
 	workPlanCmd.MarkFlagRequired("plan")
 
-	workHandoffCmd.Flags().String("to", "", "Target actor (required)")
+	workHandoffCmd.Flags().String("to", "", "Actor ID (required)")
 	workHandoffCmd.Flags().String("context", "", "Handoff context (required)")
 	workHandoffCmd.MarkFlagRequired("to")
 	workHandoffCmd.MarkFlagRequired("context")
@@ -539,31 +561,31 @@ func init() {
 	workReviewCmd.MarkFlagRequired("scope")
 
 	workEvalRequestCmd.Flags().StringP("scope", "s", "", "Eval scope (required)")
-	workEvalRequestCmd.Flags().String("subject", "", "Subject reference")
-	workEvalRequestCmd.Flags().String("subject-kind", "", "Subject kind")
+	workEvalRequestCmd.Flags().String("subject", "", "ID of what is judged")
+	workEvalRequestCmd.Flags().String("subject-kind", "", "work_item, artifact, attempt, finding or plan")
 	workEvalRequestCmd.Flags().String("rubric-ref", "", "Rubric reference")
 	workEvalRequestCmd.MarkFlagRequired("scope")
 
 	workEvalCompleteCmd.Flags().String("eval-id", "", "Eval ID (required)")
-	workEvalCompleteCmd.Flags().String("subject", "", "Subject reference")
-	workEvalCompleteCmd.Flags().String("subject-kind", "", "Subject kind")
+	workEvalCompleteCmd.Flags().String("subject", "", "ID of what is judged")
+	workEvalCompleteCmd.Flags().String("subject-kind", "", "work_item, artifact, attempt, finding or plan")
 	workEvalCompleteCmd.Flags().String("rubric-ref", "", "Rubric reference")
-	workEvalCompleteCmd.Flags().String("verdict", "", "Verdict (required)")
+	workEvalCompleteCmd.Flags().String("verdict", "", "pass, fail or partial (required)")
 	workEvalCompleteCmd.Flags().String("summary", "", "Summary")
 	workEvalCompleteCmd.Flags().String("metrics", "", "Metrics inline JSON")
 	workEvalCompleteCmd.Flags().String("metrics-file", "", "Metrics JSON file")
 	workEvalCompleteCmd.MarkFlagRequired("eval-id")
 	workEvalCompleteCmd.MarkFlagRequired("verdict")
 
-	workRetainCmd.Flags().String("subject", "", "Subject reference (required)")
-	workRetainCmd.Flags().String("subject-kind", "", "Subject kind (required)")
+	workRetainCmd.Flags().String("subject", "", "ID of what is judged (required)")
+	workRetainCmd.Flags().String("subject-kind", "", "work_item, artifact, attempt, finding or plan (required)")
 	workRetainCmd.Flags().String("reason", "", "Retain reason")
 	workRetainCmd.Flags().String("eval-ref", "", "Eval reference")
 	workRetainCmd.MarkFlagRequired("subject")
 	workRetainCmd.MarkFlagRequired("subject-kind")
 
-	workDiscardCmd.Flags().String("subject", "", "Subject reference (required)")
-	workDiscardCmd.Flags().String("subject-kind", "", "Subject kind (required)")
+	workDiscardCmd.Flags().String("subject", "", "ID of what is judged (required)")
+	workDiscardCmd.Flags().String("subject-kind", "", "work_item, artifact, attempt, finding or plan (required)")
 	workDiscardCmd.Flags().String("reason", "", "Discard reason")
 	workDiscardCmd.MarkFlagRequired("subject")
 	workDiscardCmd.MarkFlagRequired("subject-kind")
