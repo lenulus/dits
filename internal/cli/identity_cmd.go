@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -22,10 +23,14 @@ var identityShowCmd = &cobra.Command{
 		defer proj.DB.Close()
 
 		if proj.Identity == nil {
-			fmt.Println("No identity configured. Re-run 'dits init' to generate one.")
-			return nil
+			return errors.New("no identity configured; re-run 'dits init' to generate one")
 		}
 
+		if jsonOutput(cmd) {
+			return printJSON(map[string]any{
+				"actor_id": proj.Identity.ActorID, "public_key": proj.Identity.PublicKey, "node_id": proj.Config.NodeID,
+			})
+		}
 		fmt.Printf("Actor ID:    %s\n", proj.Identity.ActorID)
 		fmt.Printf("Public Key:  %s\n", proj.Identity.PublicKey)
 		fmt.Printf("Node ID:     %s\n", proj.Config.NodeID)
@@ -34,5 +39,6 @@ var identityShowCmd = &cobra.Command{
 }
 
 func init() {
+	identityShowCmd.Flags().Bool("json", false, "Print the result as JSON")
 	identityCmd.AddCommand(identityShowCmd)
 }
