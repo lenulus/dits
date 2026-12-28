@@ -529,10 +529,11 @@ var workEvalCompleteCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.EvalComplete(ctx, wi.ID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary, metricsJSON); err != nil {
+		res, err := w.EvalComplete(ctx, wi.ID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary, metricsJSON)
+		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"eval_id": evalID, "verdict": verdict}, "Eval completed on %s: %s\n", workItemDisplayID(wi), verdict)
+		return report(cmd, wi, map[string]any{"eval_id": res.EvalID, "verdict": verdict}, "Eval completed on %s: %s\n", workItemDisplayID(wi), verdict)
 	},
 }
 
@@ -657,7 +658,7 @@ func init() {
 	workEvalRequestCmd.Flags().String("rubric-ref", "", "Rubric reference")
 	workEvalRequestCmd.MarkFlagRequired("scope")
 
-	workEvalCompleteCmd.Flags().String("eval-id", "", "Eval ID (required)")
+	workEvalCompleteCmd.Flags().String("eval-id", "", "Eval ID; can be left out if only one is pending")
 	workEvalCompleteCmd.Flags().String("subject", "", "ID of what is judged")
 	workEvalCompleteCmd.Flags().String("subject-kind", "", "work_item, artifact, attempt, finding or plan")
 	workEvalCompleteCmd.Flags().String("rubric-ref", "", "Rubric reference")
@@ -665,7 +666,6 @@ func init() {
 	workEvalCompleteCmd.Flags().String("summary", "", "Summary")
 	workEvalCompleteCmd.Flags().String("metrics", "", "Metrics inline JSON")
 	workEvalCompleteCmd.Flags().String("metrics-file", "", "Metrics JSON file")
-	workEvalCompleteCmd.MarkFlagRequired("eval-id")
 	workEvalCompleteCmd.MarkFlagRequired("verdict")
 
 	workRetainCmd.Flags().String("subject", "", "ID of what is judged (required)")

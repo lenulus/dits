@@ -133,6 +133,22 @@ func printDecisions(wi *domain.WorkItem, who *domain.People) {
 			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, who.Show(h.From), who.Show(h.To), h.Context, note(h.Comment))
 		}
 	}
+	if len(wi.Evals) > 0 {
+		fmt.Printf("\n--- Evals (%d) ---\n", len(wi.Evals))
+		for _, e := range wi.Evals {
+			state := e.Verdict
+			if state == "" {
+				state = domain.DecisionPending
+			}
+			fmt.Printf("  [%s] %s  %s%s\n", state, e.EvalID, e.Scope, note(e.Summary))
+			if about := e.Instructions(); about != "" {
+				fmt.Println(indent(about))
+			}
+			if len(e.Metrics) > 0 {
+				fmt.Println(indent("Metrics: " + string(e.Metrics)))
+			}
+		}
+	}
 	if len(wi.Reviews) > 0 {
 		fmt.Printf("\n--- Reviews (%d) ---\n", len(wi.Reviews))
 		for _, r := range wi.Reviews {

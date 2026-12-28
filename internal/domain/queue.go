@@ -3,6 +3,7 @@ package domain
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 // Queue decides which of a project's items can be picked up. Unlike IsReady,
@@ -190,15 +191,15 @@ func (m *MetaConfig) IsDone(wi *WorkItem) bool {
 // Ask is something an item is waiting for a particular actor to do.
 type Ask struct {
 	Item *WorkItem
-	Kind string // handoff, plan, review, result, lease, interrupted or assignment
-	ID   string // of the handoff, plan or review
+	Kind string // handoff, plan, review, eval, result, lease, interrupted or assignment
+	ID   string // of the handoff, plan, review or eval
 	From ActorID
 	Text string
 	Body string
 }
 
-// Asks lists what is waiting on an actor: handoffs to them, plans and reviews
-// that others want answered, results of items they created or completed, their
+// Asks lists what is waiting on an actor: handoffs to them, plans, reviews and
+// evals that others want answered, results of items they created or completed, their
 // interrupted attempts, and unfinished items they hold or are assigned.
 func (q *Queue) Asks(me ActorID) []Ask {
 	var out []Ask
@@ -222,6 +223,11 @@ func (q *Queue) Asks(me ActorID) []Ask {
 				out = append(out, Ask{wi, "review", string(r.ID), r.RequestedBy, r.Scope, ""})
 			}
 		}
+		for _, e := range wi.Evals {
+			if e.Verdict == "" && e.RequestedBy != me {
+				out = append(out, Ask{wi, "eval", string(e.EvalID), e.RequestedBy, e.Scope, e.Instructions()})
+			}
+		}
 		switch {
 		case wi.CompletedAttempt != nil:
 			for _, a := range wi.Attempts {
@@ -238,6 +244,18 @@ func (q *Queue) Asks(me ActorID) []Ask {
 		}
 	}
 	return out
+}
+
+// Instructions says what a requested eval is about and by which rubric to judge.
+func (e *Eval) Instructions() string {
+	var lines []string
+	if e.SubjectKind != "" || e.SubjectRef != "" {
+		lines = append(lines, strings.TrimSpace("Subject: "+e.SubjectKind+" "+e.SubjectRef))
+	}
+	if e.RubricRef != "" {
+		lines = append(lines, "Rubric: "+e.RubricRef)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Interrupted returns an attempt left running after its lease ended, or nil.

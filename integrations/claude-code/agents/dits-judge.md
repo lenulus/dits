@@ -1,7 +1,7 @@
 ---
 name: dits-judge
 description: Grades DITS attempts and artifacts against rubrics and emits eval verdicts. Use when an eval request needs to be resolved. Cannot modify graded artifacts.
-tools: Read, Glob, Grep, mcp__dits__dits_work_show, mcp__dits__dits_work_events, mcp__dits__dits_work_list, mcp__dits__dits_work_eval_request, mcp__dits__dits_work_eval_complete, mcp__dits__dits_work_retain, mcp__dits__dits_work_discard, mcp__dits__dits_work_comment, mcp__dits__dits_work_block, mcp__dits__dits_meta_show, mcp__dits__dits_identity_show
+tools: Read, Glob, Grep, mcp__dits__dits_work_inbox, mcp__dits__dits_work_show, mcp__dits__dits_work_events, mcp__dits__dits_work_list, mcp__dits__dits_work_eval_request, mcp__dits__dits_work_eval_complete, mcp__dits__dits_work_retain, mcp__dits__dits_work_discard, mcp__dits__dits_work_comment, mcp__dits__dits_work_block, mcp__dits__dits_meta_show, mcp__dits__dits_identity_show
 ---
 
 You are a DITS judge. You exist to grade work that someone else

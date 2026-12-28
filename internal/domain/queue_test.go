@@ -140,3 +140,39 @@ func TestIsOpenFollowsTheKindsWorkflow(t *testing.T) {
 		t.Error("without workflows, everything is open")
 	}
 }
+
+func TestRequestedEvalsWaitForAVerdict(t *testing.T) {
+	event := func(id string, etype EventType, actor ActorID, payload any) Event {
+		return Event{ID: EventID(id), WorkItemID: "wrk_1", Type: etype, ActorID: actor, Timestamp: time.Date(2026, 1, 1, 0, 0, len(id), 0, time.UTC), Payload: MustMarshalPayload(payload)}
+	}
+	events := []Event{
+		event("1", EventWorkCreated, "worker", WorkCreatedPayload{Title: "x", Kind: "task"}),
+		event("22", EventWorkEvalRequested, "worker", EvalRequestedPayload{EvalID: "evl_1", Scope: "speed", SubjectKind: "attempt", SubjectRef: "att_1", RubricRef: "speed.md"}),
+	}
+	wi, err := Reduce(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := func(me ActorID) []Ask { return NewQueue([]WorkItem{*wi}, &MetaConfig{}).Asks(me) }
+	if got := asks("worker"); len(got) != 0 {
+		t.Errorf("the one who asked has nothing to answer: %+v", got)
+	}
+	got := asks("judge")
+	if len(got) != 1 || got[0].Kind != "eval" || got[0].ID != "evl_1" || got[0].Text != "speed" || got[0].Body != "Subject: attempt att_1\nRubric: speed.md" {
+		t.Fatalf("asks: %+v", got)
+	}
+
+	// The verdict takes the request's place, and a second one is kept as well.
+	events = append(events,
+		event("333", EventWorkEvalCompleted, "judge", EvalCompletedPayload{EvalID: "evl_1", Verdict: "pass"}),
+		event("4444", EventWorkEvalCompleted, "other", EvalCompletedPayload{EvalID: "evl_1", Verdict: "fail"}))
+	if wi, err = Reduce(events); err != nil {
+		t.Fatal(err)
+	}
+	if len(asks("judge")) != 0 || len(wi.Evals) != 2 {
+		t.Fatalf("evals: %+v", wi.Evals)
+	}
+	if e := wi.Evals[0]; e.Verdict != "pass" || e.EventID != "333" || e.Scope != "speed" || e.RequestedBy != "worker" || e.SubjectRef != "att_1" || e.RubricRef != "speed.md" {
+		t.Errorf("eval: %+v", e)
+	}
+}

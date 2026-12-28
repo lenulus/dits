@@ -11,8 +11,8 @@ import (
 
 var workInboxCmd = &cobra.Command{
 	Use:   "inbox",
-	Short: "List what is waiting on you: handoffs, plans, reviews and your own items",
-	Long: "List what is waiting on you: handoffs to you, plans and reviews that others want answered, " +
+	Short: "List what is waiting on you: handoffs, plans, reviews, evals and your own items",
+	Long: "List what is waiting on you: handoffs to you, plans, reviews and evals that others want answered, " +
 		"results of items you created or completed, work of yours that was interrupted, and unfinished items you " +
 		"have leased or are assigned.",
 	SuggestFor: []string{"mine", "pending", "waiting", "todo"},
@@ -70,7 +70,7 @@ func printAsk(q *domain.Queue, a domain.Ask, who *domain.People) {
 	if a.Body != "" && a.Body != a.Text {
 		fmt.Println(indent(a.Body))
 	}
-	if n := len(a.Item.Artifacts); n > 0 && (a.Kind == "review" || a.Kind == "result" || a.Kind == "handoff") {
+	if n := len(a.Item.Artifacts); n > 0 && (a.Kind == "review" || a.Kind == "eval" || a.Kind == "result" || a.Kind == "handoff") {
 		names := make([]string, n)
 		for i, art := range a.Item.Artifacts {
 			names[i] = art.Filename
@@ -84,6 +84,8 @@ func printAsk(q *domain.Queue, a domain.Ask, who *domain.People) {
 		fmt.Printf("  Answer: dits work plan-accept %s, or plan-reject %s --reason \"...\"\n", id, id)
 	case "review":
 		fmt.Printf("  Answer: dits work review-complete %s --verdict approve|request_changes|reject --comment \"...\"\n", id)
+	case "eval":
+		fmt.Printf("  Answer: dits work eval-complete %s --eval-id %s --verdict pass|fail|partial --summary \"...\"\n", id, a.ID)
 	case "result":
 		fmt.Printf("  Answer: %s\n", closingAdvice(q, a.Item))
 	case "interrupted":

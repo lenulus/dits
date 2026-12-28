@@ -514,6 +514,18 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
+		t := e.Timestamp
+		wi.Evals = append(wi.Evals, Eval{
+			EvalID:      p.EvalID,
+			EventID:     e.ID,
+			Scope:       p.Scope,
+			RequestedBy: e.ActorID,
+			RequestedAt: &t,
+			SubjectKind: p.SubjectKind,
+			SubjectRef:  p.SubjectRef,
+			RubricRef:   p.RubricRef,
+			Timestamp:   e.Timestamp,
+		})
 		wi.UpdatedAt = maxTime(wi.UpdatedAt, e.Timestamp)
 
 	case EventWorkEvalCompleted:
@@ -521,18 +533,26 @@ func ApplyEvent(wi *WorkItem, e Event) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		wi.Evals = append(wi.Evals, Eval{
-			EvalID:      p.EvalID,
-			EventID:     e.ID,
-			SubjectKind: p.SubjectKind,
-			SubjectRef:  p.SubjectRef,
-			RubricRef:   p.RubricRef,
-			Summary:     p.Summary,
-			Metrics:     p.Metrics,
-			Verdict:     p.Verdict,
-			ProducedBy:  p.ProducedBy,
-			Timestamp:   e.Timestamp,
-		})
+		// The verdict takes the place of the request. A further one, from someone
+		// who had not seen the first, is kept as well.
+		var ev *Eval
+		for i := range wi.Evals {
+			if wi.Evals[i].EvalID == p.EvalID && wi.Evals[i].Verdict == "" {
+				ev = &wi.Evals[i]
+			}
+		}
+		if ev == nil {
+			wi.Evals = append(wi.Evals, Eval{EvalID: p.EvalID})
+			ev = &wi.Evals[len(wi.Evals)-1]
+		}
+		ev.EventID, ev.Timestamp = e.ID, e.Timestamp
+		ev.Verdict, ev.Summary, ev.Metrics, ev.ProducedBy = p.Verdict, p.Summary, p.Metrics, p.ProducedBy
+		if p.SubjectKind != "" || p.SubjectRef != "" {
+			ev.SubjectKind, ev.SubjectRef = p.SubjectKind, p.SubjectRef
+		}
+		if p.RubricRef != "" {
+			ev.RubricRef = p.RubricRef
+		}
 		switch p.Verdict {
 		case "pass":
 			acceptCompletion(wi, p.SubjectKind, p.SubjectRef)

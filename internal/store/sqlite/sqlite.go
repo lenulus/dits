@@ -74,6 +74,9 @@ func (s *Store) migrate() error {
 
 	// Idempotent column additions for schema evolution.
 	s.addColumnIfNotExists("sync_remotes", "heads_digest", "TEXT")
+	s.addColumnIfNotExists("work_item_evals", "scope", "TEXT NOT NULL DEFAULT ''")
+	s.addColumnIfNotExists("work_item_evals", "requested_by", "TEXT NOT NULL DEFAULT ''")
+	s.addColumnIfNotExists("work_item_evals", "requested_at", "TEXT")
 	s.addColumnIfNotExists("sync_remotes", "names_digest", "TEXT")
 	s.addColumnIfNotExists("work_items", "retained_outcome_ref", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_id", "TEXT")
@@ -100,7 +103,8 @@ func (s *Store) migrate() error {
 //	6: dag_heads without events that others follow
 //	7: times that sort as text
 //	8: attempts that keep their number when someone else leases the item
-const derivedStateVersion = 8
+//	9: requested evals
+const derivedStateVersion = 9
 
 // timeText is how times are stored. All have the same length, so that SQL can
 // compare and sort them; RFC3339Nano leaves out trailing zeros, which makes
@@ -615,7 +619,11 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 	// Replace evals.
 	_, _ = tx.ExecContext(ctx, `DELETE FROM work_item_evals WHERE work_item_id = ?`, wi.ID)
 	for _, ev := range wi.Evals {
-		var metrics, producedBy *string
+		var metrics, producedBy, requestedAt *string
+		if ev.RequestedAt != nil {
+			s := timeText(*ev.RequestedAt)
+			requestedAt = &s
+		}
 		if ev.Metrics != nil {
 			s := string(ev.Metrics)
 			metrics = &s
@@ -626,10 +634,10 @@ func (s *Store) UpsertWorkItem(ctx context.Context, wi *domain.WorkItem) error {
 			producedBy = &s
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO work_item_evals (eval_id, event_id, work_item_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO work_item_evals (eval_id, event_id, work_item_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp, scope, requested_by, requested_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ev.EvalID, ev.EventID, wi.ID, ev.SubjectKind, ev.SubjectRef, ev.RubricRef, ev.Summary,
-			metrics, ev.Verdict, producedBy, timeText(ev.Timestamp),
+			metrics, ev.Verdict, producedBy, timeText(ev.Timestamp), ev.Scope, ev.RequestedBy, requestedAt,
 		); err != nil {
 			return err
 		}

@@ -346,6 +346,8 @@ When concurrent lease lineages exist (e.g., two offline agents both lease the sa
 
 Eval is machine-performed assessment. Review is human-performed assessment. Evals are rubric/metric-driven for autonomous control loops (plan, execute, eval, retry). Reviews are human judgments for governance and approval gates. Both are first-class coordination activities.
 
+A request for either is part of the work item until its verdict takes its place. It appears in the inbox of everyone but the actor who made it, and completing an attempt doesn't close an item while one is pending.
+
 ---
 
 ## 7. Meta Configuration

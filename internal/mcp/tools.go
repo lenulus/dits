@@ -382,7 +382,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	// ---------- Mutating tools ----------
 
 	s.AddTool(newTool("dits_work_inbox",
-		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, results of items you created or completed that are not closed yet, your interrupted attempts, and unfinished items you have leased or are assigned."),
+		mcp.WithDescription("List what is waiting on you: handoffs to you, plans, reviews and evals to answer, results of items you created or completed that are not closed yet, your interrupted attempts, and unfinished items you have leased or are assigned."),
 		readOnly(),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		w.Refresh(ctx)
@@ -673,10 +673,10 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	s.AddTool(newTool("dits_work_eval_complete",
 		mcp.WithDescription("Complete an eval with a verdict and optional metrics."),
 		mcp.WithString("id", mcp.Required()),
-		mcp.WithString("eval_id", mcp.Description("Eval ID, from dits_work_eval_request or dits_work_show"), mcp.Required()),
+		mcp.WithString("eval_id", mcp.Description("Defaults to the only pending eval.")),
 		mcp.WithString("verdict", mcp.Required(), mcp.Description("pass | fail | partial")),
-		mcp.WithString("subject_kind", mcp.Description("attempt, artifact or work_item")),
-		mcp.WithString("subject", mcp.Description("ID of the attempt, artifact or work item")),
+		mcp.WithString("subject_kind", mcp.Description("attempt, artifact or work_item; defaults to that of the request")),
+		mcp.WithString("subject", mcp.Description("ID of the attempt, artifact or work item; defaults to that of the request")),
 		mcp.WithString("rubric_ref", mcp.Description("Where the criteria are, if written down")),
 		mcp.WithString("summary", mcp.Description("What you did or found, for others to read")),
 		mcp.WithString("metrics_json", mcp.Description("Metrics as inline JSON string")),
@@ -692,7 +692,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			}
 			metrics = json.RawMessage(m)
 		}
-		wi, err := w.EvalComplete(ctx, id,
+		res, err := w.EvalComplete(ctx, id,
 			req.GetString("eval_id", ""),
 			req.GetString("subject_kind", ""),
 			req.GetString("subject", ""),
@@ -704,7 +704,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(wi)
+		return jsonResult(res.WorkItem)
 	}))
 
 	s.AddTool(newTool("dits_work_retain",

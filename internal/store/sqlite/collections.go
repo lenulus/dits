@@ -59,10 +59,11 @@ func (s *Store) loadCollections(ctx context.Context, items []*domain.WorkItem) e
 		func(v *domain.ExecutionAttempt) []any {
 			return []any{&v.AttemptID, &v.Number, &v.ActorID, asTime{&v.StartedAt}, asOptionalTime{&v.CompletedAt}, &v.Status, &v.LastCheckpoint, &v.Authoritative, &v.Summary}
 		})
-	load(&l, "work_item_evals", "eval_id, event_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp", "timestamp, rowid",
+	load(&l, "work_item_evals", "eval_id, event_id, subject_kind, subject_ref, rubric_ref, summary, metrics, verdict, produced_by, timestamp, scope, requested_by, requested_at", "timestamp, rowid",
 		func(wi *domain.WorkItem) *[]domain.Eval { return &wi.Evals },
 		func(v *domain.Eval) []any {
-			return []any{&v.EvalID, &v.EventID, &v.SubjectKind, &v.SubjectRef, &v.RubricRef, &v.Summary, asJSON{&v.Metrics}, &v.Verdict, asJSON{&v.ProducedBy}, asTime{&v.Timestamp}}
+			return []any{&v.EvalID, &v.EventID, &v.SubjectKind, &v.SubjectRef, &v.RubricRef, &v.Summary, asJSON{&v.Metrics}, &v.Verdict, asJSON{&v.ProducedBy}, asTime{&v.Timestamp},
+				&v.Scope, &v.RequestedBy, asOptionalTime{&v.RequestedAt}}
 		})
 	load(&l, "work_item_outcomes", "event_id, subject_kind, subject_ref, decision, reason, eval_ref, actor_id, timestamp", "timestamp, rowid",
 		func(wi *domain.WorkItem) *[]domain.Outcome { return &wi.Outcomes },

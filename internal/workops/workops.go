@@ -1195,6 +1195,11 @@ func whyNotClose(wi *domain.WorkItem, meta *domain.MetaConfig, keepOpen bool) st
 			return "a review was requested and has no verdict yet"
 		}
 	}
+	for _, e := range wi.Evals {
+		if e.Verdict == "" {
+			return "an eval was requested and has no verdict yet"
+		}
+	}
 	if err := checkClosable(wi, meta); err != nil {
 		return err.Error() + "; give it another status first"
 	}
@@ -1350,13 +1355,13 @@ func (w *WorkOps) Review(ctx context.Context, id domain.WorkItemID, scope string
 	return &ReviewResult{WorkItem: wi, ReviewID: reviewID}, nil
 }
 
-// EvalRequestResult carries the allocated eval ID.
-type EvalRequestResult struct {
+// EvalResult says which eval was requested or completed.
+type EvalResult struct {
 	WorkItem *domain.WorkItem
 	EvalID   domain.EvalID
 }
 
-func (w *WorkOps) EvalRequest(ctx context.Context, id domain.WorkItemID, scope, subjectKind, subjectRef, rubricRef string) (*EvalRequestResult, error) {
+func (w *WorkOps) EvalRequest(ctx context.Context, id domain.WorkItemID, scope, subjectKind, subjectRef, rubricRef string) (*EvalResult, error) {
 	evalID := domain.NewEvalID()
 	wi, err := w.simpleEvent(ctx, id, domain.EventWorkEvalRequested,
 		domain.EvalRequestedPayload{
@@ -1366,11 +1371,36 @@ func (w *WorkOps) EvalRequest(ctx context.Context, id domain.WorkItemID, scope, 
 	if err != nil {
 		return nil, err
 	}
-	return &EvalRequestResult{WorkItem: wi, EvalID: evalID}, nil
+	return &EvalResult{WorkItem: wi, EvalID: evalID}, nil
 }
 
-func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary string, metrics json.RawMessage) (*domain.WorkItem, error) {
-	return w.judge(ctx, id, domain.EventWorkEvalCompleted,
+// EvalComplete records the verdict of a requested eval. evalID may be empty if
+// exactly one is pending. What is left out of the subject and the rubric is as
+// in the request.
+func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary string, metrics json.RawMessage) (*EvalResult, error) {
+	if verdict == "" {
+		return nil, fmt.Errorf("a verdict is needed: pass, fail or partial")
+	}
+	wi, err := w.getWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	evalID, err = pickPending("eval", evalID, wi.Evals, func(e domain.Eval) (string, bool) {
+		return string(e.EvalID), e.Verdict == ""
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range wi.Evals {
+		if string(e.EvalID) != evalID {
+			continue
+		}
+		if subjectKind == "" && subjectRef == "" {
+			subjectKind, subjectRef = e.SubjectKind, e.SubjectRef
+		}
+		rubricRef = cmp.Or(rubricRef, e.RubricRef)
+	}
+	wi, err = w.judge(ctx, id, domain.EventWorkEvalCompleted,
 		domain.EvalCompletedPayload{
 			EvalID:      domain.EvalID(evalID),
 			SubjectKind: subjectKind,
@@ -1380,6 +1410,10 @@ func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID
 			Summary:     summary,
 			Metrics:     metrics,
 		})
+	if err != nil {
+		return nil, err
+	}
+	return &EvalResult{WorkItem: wi, EvalID: domain.EvalID(evalID)}, nil
 }
 
 func (w *WorkOps) Retain(ctx context.Context, id domain.WorkItemID, subjectKind, subjectRef, reason, evalRef string) (*domain.WorkItem, error) {

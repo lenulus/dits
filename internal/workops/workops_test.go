@@ -876,11 +876,27 @@ func TestCompleteCloses(t *testing.T) {
 	}
 	complete(false, "open", "no verdict yet")
 
+	begin("task")
+	work()
+	if _, err := w.EvalRequest(ctx, id, "speed", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	complete(false, "open", "no verdict yet")
+
+	eval := func(verdict string) (*domain.WorkItem, error) {
+		if _, err := w.EvalRequest(ctx, id, "speed", "work_item", "", ""); err != nil {
+			return nil, err
+		}
+		res, err := w.EvalComplete(ctx, id, "", "", "", "", verdict, "", nil)
+		if err != nil {
+			return nil, err
+		}
+		return res.WorkItem, nil
+	}
+
 	// Rejected work is to be done again, although the item was closed.
 	reject := map[string]func() (*domain.WorkItem, error){
-		"eval": func() (*domain.WorkItem, error) {
-			return w.EvalComplete(ctx, id, "", "work_item", "", "", "fail", "", nil)
-		},
+		"eval":    func() (*domain.WorkItem, error) { return eval("fail") },
 		"discard": func() (*domain.WorkItem, error) { return w.Discard(ctx, id, "attempt", "", "") },
 		"review": func() (*domain.WorkItem, error) {
 			if _, err := w.Review(ctx, id, "ok?"); err != nil {
@@ -893,7 +909,7 @@ func TestCompleteCloses(t *testing.T) {
 		begin("task")
 		work()
 		complete(false, "closed", "")
-		if wi, err := w.EvalComplete(ctx, id, "", "work_item", "", "", "pass", "", nil); err != nil || wi.Status != "closed" {
+		if wi, err := eval("pass"); err != nil || wi.Status != "closed" {
 			t.Errorf("a good verdict: %v %+v", err, wi)
 		}
 		if wi, err := f(); err != nil || wi.Status != "open" {

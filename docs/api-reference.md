@@ -223,7 +223,7 @@ curl http://localhost:8484/api/v2/work/PROJ-1/attempts
 
 ### GET /api/v2/work/{id}/evals
 
-Evals for a work item, optionally filtered.
+Evals for a work item, optionally filtered. One that was requested but has no verdict yet has an empty `Verdict`.
 
 ```bash
 curl http://localhost:8484/api/v2/work/PROJ-1/evals

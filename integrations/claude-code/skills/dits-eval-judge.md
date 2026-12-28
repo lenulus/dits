@@ -12,18 +12,18 @@ restricting the tool surface.
 
 ## Tools used
 
-Read: `dits_work_show`, `dits_work_events`, plus filesystem `Read`.
+Read: `dits_work_inbox`, `dits_work_show`, `dits_work_events`, plus filesystem `Read`.
 Write: `dits_work_eval_complete`, `dits_work_retain`, `dits_work_discard`,
 `dits_work_block`, `dits_work_comment`.
 
 ## The flow
 
-1. **Find the request.** Either you were handed an `eval_id` directly,
-   or you scan `dits_work_events id=<ID> type="work.eval_requested"`
-   on the work item.
-2. **Load the subject.** The eval request carries `subject_kind` and
-   `subject_ref`. Use `dits_work_show` to load the work item and find
-   the matching attempt/artifact/finding.
+1. **Find the request.** `dits_work_inbox` lists the evals that others
+   want, with kind `eval`: `ref` is the `eval_id`, `text` says what to
+   judge, and `body` names the subject and the rubric.
+2. **Load the subject.** Use `dits_work_show` to load the work item and
+   find the matching attempt/artifact/finding. Its `Evals` hold the
+   request too: one without a `Verdict` is still open.
 3. **Apply the rubric.** Read any referenced `rubric_ref`. For
    artifacts that are files, use filesystem `Read` to inspect the
    actual bytes.
@@ -34,9 +34,7 @@ Write: `dits_work_eval_complete`, `dits_work_retain`, `dits_work_discard`,
      eval_id=<eval-id>,
      verdict="pass" | "fail" | "partial",
      summary="human-readable rationale",
-     metrics_json='{"score": 0.87, "criteria": {...}}',
-     subject_kind=<same as request>,
-     subject=<same as request>
+     metrics_json='{"score": 0.87, "criteria": {...}}'
    )
    ```
 5. **Follow through on the decision.**
