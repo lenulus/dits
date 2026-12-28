@@ -37,15 +37,18 @@ A failed command prints its reason to stderr and exits with status 1.
 ### dits work create
 
 ```
-dits work create --title <title> [flags]
+dits work create <title> [flags]
 ```
 
 | Flag | Short | Required | Default | Description |
 |------|-------|----------|---------|-------------|
-| `--title` | `-t` | Yes | | Work item title |
+| `--title` | `-t` | | | The title, if not given as the argument |
 | `--body` | `-b` | No | | Description |
 | `--label` | `-l` | No | | Labels (comma-separated or repeated) |
 | `--kind` | `-k` | No | `task` | Work kind (task, issue, investigation, execution, plan, decision, handoff, eval) |
+| `--priority` | `-p` | No | `medium` | low, medium, high or critical |
+| `--parent` | | No | | ID of the item this is part of |
+| `--depends-on` | | No | | IDs of items that must be done first (comma-separated or repeated) |
 
 Kind is validated against meta config.
 
@@ -69,7 +72,26 @@ Aliases: `ls`
 dits work ready [--kind <kind>] [--limit <n>]
 ```
 
-Lists the items you can pick up now: open, not blocked or leased, and not already completed or failed for good.
+Lists the items you can pick up now, highest priority first, then oldest. Left out are items that are:
+- blocked, leased, already completed or failed for good
+- waiting for an unfinished item they depend on or are blocked by
+- parents of unfinished items
+
+`dits work list` shows why an item is not ready.
+
+### dits work inbox
+
+```
+dits work inbox
+```
+
+Lists what is waiting on you: handoffs to you, plans and reviews that others want answered, and unfinished items you have leased or are assigned.
+
+### dits work priority
+
+```
+dits work priority <id> <low|medium|high|critical>
+```
 
 ### dits work show
 

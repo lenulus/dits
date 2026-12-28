@@ -72,12 +72,46 @@ func (it itemJSON) MarshalJSON() ([]byte, error) {
 	return []byte("{" + b.String() + "}"), nil
 }
 
-func printItemsJSON(items []domain.WorkItem) error {
-	out := make([]itemJSON, len(items))
-	for i, wi := range items {
-		out[i] = itemJSON(wi)
+func printItemsJSON(q *domain.Queue, items []domain.WorkItem) error {
+	out := make([]json.RawMessage, len(items))
+	for i := range items {
+		data, err := encodeItem(q, items[i])
+		if err != nil {
+			return err
+		}
+		out[i] = data
 	}
 	return printJSON(out)
+}
+
+func printItemJSON(q *domain.Queue, wi domain.WorkItem) error {
+	data, err := encodeItem(q, wi)
+	if err != nil {
+		return err
+	}
+	return printJSON(json.RawMessage(data))
+}
+
+// encodeItem adds what the item alone does not say: whether it is ready, and
+// the short IDs of the items it is waiting for.
+func encodeItem(q *domain.Queue, wi domain.WorkItem) ([]byte, error) {
+	data, err := encodeJSON(itemJSON(wi))
+	if err != nil {
+		return nil, err
+	}
+	extra := struct {
+		Ready     bool
+		WaitsFor  []string `json:",omitempty"`
+		Relations []string `json:"RelatedItems,omitempty"`
+	}{q.IsReady(&wi), nil, relationLines(q, &wi)}
+	for _, on := range q.WaitingFor(wi.ID) {
+		extra.WaitsFor = append(extra.WaitsFor, workItemDisplayID(on))
+	}
+	more, err := encodeJSON(extra)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(data[:len(data)-1], ','), more[1:]...), nil
 }
 
 // report prints the result of a change to an item: a sentence or, with --json,

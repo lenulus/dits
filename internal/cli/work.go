@@ -18,11 +18,14 @@ var workCmd = &cobra.Command{
 	Long: `Manage work items. IDs are short, such as ACME-1. Add --json for output to parse.
 
 To work on an item:
-  dits work ready                          what you can pick up
+  dits work inbox                          what is waiting on you
+  dits work ready                          what you can pick up, most important first
   dits work lease ACME-1                   claim it (see: dits work lease --help)
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
-  dits work complete ACME-1 "what I did"   or: dits work fail ACME-1 "why"`,
+  dits work complete ACME-1 "what I did"   or: dits work fail ACME-1 "why"
+  dits work close ACME-1                   once the result is accepted
+  dits sync                                let others see it, if the project has a server`,
 }
 
 // --- Helpers ---
@@ -50,9 +53,12 @@ func resolveWI(ctx context.Context, w *workops.WorkOps, ref string) (*domain.Wor
 // --- Commands ---
 
 var workCreateCmd = &cobra.Command{
-	Use:        "create",
+	Use:        "create [title]",
 	SuggestFor: []string{"new", "add", "open"},
-	Short:      "Create a new work item",
+	Short:      "Create a work item, with its priority, parent and dependencies",
+	Example: `  dits work create "Fix login" --kind issue --priority high --body "Fails on Safari"
+  dits work create "Test the fix" --parent ACME-1 --depends-on ACME-2`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		title, _ := cmd.Flags().GetString("title")
 		body, _ := cmd.Flags().GetString("body")
@@ -65,11 +71,16 @@ var workCreateCmd = &cobra.Command{
 		}
 		defer w.Shutdown()
 
-		res, err := w.CreateWorkItem(context.Background(), kind, title, body, labels)
+		priority, _ := cmd.Flags().GetString("priority")
+		parent, _ := cmd.Flags().GetString("parent")
+		dependsOn, _ := cmd.Flags().GetStringSlice("depends-on")
+		res, err := w.Create(context.Background(), workops.CreateInput{
+			Kind: kind, Title: title, Body: body, Labels: labels, Priority: priority, Parent: parent, DependsOn: dependsOn,
+		})
 		if err != nil {
 			return err
 		}
-		return report(cmd, res.WorkItem, map[string]any{"kind": res.WorkItem.Kind, "title": res.WorkItem.Title, "status": res.WorkItem.Status}, "Created %s (%s): %s [%s]\n", res.SharedID, res.WorkItem.ID, res.WorkItem.Title, res.WorkItem.Kind)
+		return report(cmd, res.WorkItem, map[string]any{"kind": res.WorkItem.Kind, "title": res.WorkItem.Title, "status": res.WorkItem.Status, "priority": res.WorkItem.Priority}, "Created %s: %s [%s]\n", res.SharedID, res.WorkItem.Title, res.WorkItem.Kind)
 	},
 }
 
@@ -96,19 +107,24 @@ var workListCmd = &cobra.Command{
 			filter.Kind = kind
 		}
 
-		items, err := w.ListWorkItems(context.Background(), filter, all)
+		ctx := context.Background()
+		q, err := w.Queue(ctx)
 		if err != nil {
 			return err
 		}
-
-		return printItems(cmd, items, "No work items found.")
+		items, err := w.ListWorkItems(ctx, filter, all)
+		if err != nil {
+			return err
+		}
+		return printItems(cmd, w, q, items, "No work items found.")
 	},
 }
 
 var workReadyCmd = &cobra.Command{
-	Use:        "ready",
-	Short:      "List the items you can pick up now",
-	Long:       "List the items you can pick up now: open, not blocked or leased, and not already completed or failed for good.",
+	Use:   "ready",
+	Short: "List the items you can pick up now, most important first",
+	Long: "List the items you can pick up now, highest priority first, then oldest. Left out are items that are blocked, leased, " +
+		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.",
 	SuggestFor: []string{"next", "available", "todo"},
 	Args:       cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -120,7 +136,7 @@ var workReadyCmd = &cobra.Command{
 		}
 		defer w.Shutdown()
 		ctx := context.Background()
-		meta, err := w.LoadMeta(ctx)
+		q, err := w.Queue(ctx)
 		if err != nil {
 			return err
 		}
@@ -128,20 +144,41 @@ var workReadyCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var ready []domain.WorkItem
-		for i := range items {
-			if domain.IsReady(&items[i], meta.OpenStatuses()) && (limit <= 0 || len(ready) < limit) {
-				ready = append(ready, items[i])
-			}
+		ready := q.Ready(items)
+		if limit > 0 && limit < len(ready) {
+			ready = ready[:limit]
 		}
-		return printItems(cmd, ready, "Nothing is ready.")
+		return printItems(cmd, w, q, ready, "Nothing is ready. See why with: dits work list")
+	},
+}
+
+var workPriorityCmd = &cobra.Command{
+	Use:        "priority <id> <priority>",
+	Short:      "Change how urgent an item is: low, medium, high or critical",
+	SuggestFor: []string{"prioritize", "urgent"},
+	Args:       cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		w, err := openWorkOps()
+		if err != nil {
+			return err
+		}
+		defer w.Shutdown()
+		ctx := context.Background()
+		wi, err := resolveWI(ctx, w, args[0])
+		if err != nil {
+			return err
+		}
+		if _, err := w.SetPriority(ctx, wi.ID, args[1]); err != nil {
+			return err
+		}
+		return report(cmd, wi, map[string]any{"priority": args[1]}, "Priority of %s: %s\n", workItemDisplayID(wi), args[1])
 	},
 }
 
 // printItems prints items as a table or as JSON.
-func printItems(cmd *cobra.Command, items []domain.WorkItem, none string) error {
+func printItems(cmd *cobra.Command, w *workops.WorkOps, q *domain.Queue, items []domain.WorkItem, none string) error {
 	if jsonOutput(cmd) {
-		return printItemsJSON(items)
+		return printItemsJSON(q, items)
 	}
 	if len(items) == 0 {
 		fmt.Println(none)
@@ -149,7 +186,11 @@ func printItems(cmd *cobra.Command, items []domain.WorkItem, none string) error 
 	}
 	for i := range items {
 		wi := &items[i]
-		fmt.Printf("%-12s %-12s %-14s %s\n", workItemDisplayID(wi), wi.Kind, wi.Status, wi.Title)
+		note := stateNote(q, wi, w.ActorID())
+		if note != "" {
+			note = "  (" + note + ")"
+		}
+		fmt.Printf("%-10s %-13s %-11s %-8s  %s%s\n", workItemDisplayID(wi), wi.Kind, wi.Status, wi.Priority, wi.Title, note)
 	}
 	return nil
 }
@@ -172,8 +213,12 @@ var workShowCmd = &cobra.Command{
 			return err
 		}
 
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return err
+		}
 		if jsonOutput(cmd) {
-			return printJSON(itemJSON(*wi))
+			return printItemJSON(q, *wi)
 		}
 
 		id := workItemDisplayID(wi)
@@ -183,14 +228,18 @@ var workShowCmd = &cobra.Command{
 		fmt.Printf("Title:     %s\n", wi.Title)
 		fmt.Printf("Status:    %s\n", wi.Status)
 		fmt.Printf("Priority:  %s\n", wi.Priority)
-		fmt.Printf("Created:   %s by %s\n", wi.CreatedAt.Format(time.RFC3339), wi.CreatedBy)
+		fmt.Printf("Created:   %s by %s\n", wi.CreatedAt.Format(time.RFC3339), actorName(wi.CreatedBy, w.ActorID()))
 		fmt.Printf("Updated:   %s\n", wi.UpdatedAt.Format(time.RFC3339))
 
+		me := w.ActorID()
 		if wi.Blocked {
 			fmt.Printf("Blocked:   %s\n", wi.BlockedReason)
 		}
+		if waiting := waitingRefs(q, wi.ID); len(waiting) > 0 {
+			fmt.Printf("Waits for: %s\n", strings.Join(waiting, ", "))
+		}
 		if wi.LeaseHolder != nil {
-			fmt.Printf("Leased by: %s (expires %s)\n", *wi.LeaseHolder, wi.LeaseExpiresAt.Format(time.RFC3339))
+			fmt.Printf("Leased by: %s (expires %s)\n", actorName(*wi.LeaseHolder, me), wi.LeaseExpiresAt.Format(time.RFC3339))
 		}
 		if wi.CurrentAttempt != nil {
 			fmt.Printf("Attempt:   %s\n", *wi.CurrentAttempt)
@@ -211,15 +260,12 @@ var workShowCmd = &cobra.Command{
 		if len(wi.Assignees) > 0 {
 			assignees := make([]string, len(wi.Assignees))
 			for i, a := range wi.Assignees {
-				assignees[i] = string(a)
+				assignees[i] = actorName(a, me)
 			}
 			fmt.Printf("Assigned:  %s\n", strings.Join(assignees, ", "))
 		}
-		if len(wi.Relations) > 0 {
-			fmt.Println("\nRelations:")
-			for _, r := range wi.Relations {
-				fmt.Printf("  %s %s\n", r.Type, r.TargetWorkItem)
-			}
+		if lines := relationLines(q, wi); len(lines) > 0 {
+			fmt.Printf("\nRelations:\n  %s\n", strings.Join(lines, "\n  "))
 		}
 		if wi.Body != "" {
 			fmt.Printf("\n%s\n", wi.Body)
@@ -280,11 +326,11 @@ var workShowCmd = &cobra.Command{
 				fmt.Printf("  [%s] %s %s %s%s\n", oc.Decision, oc.SubjectKind, oc.SubjectRef, oc.Reason, evalInfo)
 			}
 		}
-		printDecisions(wi)
+		printDecisions(wi, me)
 		if len(wi.Comments) > 0 {
 			fmt.Printf("\n--- Comments (%d) ---\n", len(wi.Comments))
 			for _, c := range wi.Comments {
-				fmt.Printf("\n[%s] %s:\n%s\n", c.Timestamp.Format(time.RFC3339), c.ActorID, c.Body)
+				fmt.Printf("\n[%s] %s:\n%s\n", c.Timestamp.Format(time.RFC3339), actorName(c.ActorID, me), c.Body)
 			}
 		}
 
@@ -348,11 +394,23 @@ var workCloseCmd = &cobra.Command{
 		if wi.Status == "closed" {
 			return report(cmd, wi, map[string]any{"status": wi.Status, "changed": false}, "Already closed.\n")
 		}
+		before, err := w.Queue(ctx)
+		if err != nil {
+			return err
+		}
 		updated, err := w.Close(ctx, wi.ID)
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"status": updated.Status}, "Closed %s\n", workItemDisplayID(wi))
+		freed, err := readyAfter(ctx, w, before)
+		if err != nil {
+			return err
+		}
+		text := fmt.Sprintf("Closed %s\n", workItemDisplayID(wi))
+		if len(freed) > 0 {
+			text += fmt.Sprintf("Now ready: %s\n", strings.Join(freed, ", "))
+		}
+		return report(cmd, wi, map[string]any{"status": updated.Status, "now_ready": freed}, "%s", text)
 	},
 }
 
@@ -496,7 +554,12 @@ var workUnassignCmd = &cobra.Command{
 var workLinkCmd = &cobra.Command{
 	Use:   "link <id> <type> <target-id>",
 	Short: "Relate an item to another, e.g. link ACME-1 depends_on ACME-2",
-	Args:  cobra.ExactArgs(3),
+	Long: `Relate an item to another. The usual types are depends_on, blocks, blocked_by, child_of, parent_of, relates_to,
+duplicates, derived_from and supersedes.
+
+An item is not ready while one it depends on, or is blocked by, is unfinished. A parent waits for its children.
+Both items show the relation, so record it once.`,
+	Args: cobra.ExactArgs(3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
 		if err != nil {
@@ -596,6 +659,7 @@ func init() {
 	workCmd.AddCommand(workCreateCmd)
 	workCmd.AddCommand(workListCmd)
 	workCmd.AddCommand(workReadyCmd)
+	workCmd.AddCommand(workPriorityCmd)
 	workCmd.AddCommand(workShowCmd)
 	workCmd.AddCommand(workCommentCmd)
 	workCmd.AddCommand(workCloseCmd)
@@ -613,8 +677,12 @@ func init() {
 	workCreateCmd.Flags().StringP("title", "t", "", "Title (required)")
 	workCreateCmd.Flags().StringP("body", "b", "", "Body/description")
 	workCreateCmd.Flags().StringSliceP("label", "l", nil, "Labels")
-	workCreateCmd.Flags().StringP("kind", "k", "task", "Work kind")
+	workCreateCmd.Flags().StringP("kind", "k", "task", "task, issue, investigation, plan, decision, execution, handoff or eval, unless the project defines others")
+	workCreateCmd.Flags().StringP("priority", "p", "", "low, medium, high or critical (default medium)")
+	workCreateCmd.Flags().String("parent", "", "ID of the item this is part of")
+	workCreateCmd.Flags().StringSlice("depends-on", nil, "IDs of items that must be done first")
 	workCreateCmd.MarkFlagRequired("title")
+	textArg(workCreateCmd, "title", 0)
 
 	workReadyCmd.Flags().StringP("kind", "k", "", "Filter by kind")
 	workReadyCmd.Flags().IntP("limit", "n", 0, "List at most this many (0: all)")

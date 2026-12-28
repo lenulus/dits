@@ -84,11 +84,16 @@ func init() {
 	reviewComplete.Flags().String("comment", "", "Comment")
 	reviewComplete.MarkFlagRequired("verdict")
 
+	planReject.Long = "Reject a proposed plan. The proposer sees the reason and can propose another; the item stays open."
+	handoffAccept.Long = "Accept a handoff addressed to you. This does not lease the item: to work on it, lease it next."
+	handoffReject.Long = "Reject a handoff addressed to you. The sender sees the reason; the item stays open for anyone to pick up."
+	reviewComplete.Long = "Record a verdict on a requested review. approve lets the item be closed. request_changes and reject send completed " +
+		"work back to the ready queue: use request_changes if it can be fixed, reject if the approach is wrong."
 	workCmd.AddCommand(planAccept, planReject, handoffAccept, handoffReject, reviewComplete)
 }
 
 // printDecisions shows an item's plans, handoffs and reviews.
-func printDecisions(wi *domain.WorkItem) {
+func printDecisions(wi *domain.WorkItem, me domain.ActorID) {
 	note := func(s string) string {
 		if s == "" {
 			return ""
@@ -99,12 +104,15 @@ func printDecisions(wi *domain.WorkItem) {
 		fmt.Printf("\n--- Plans (%d) ---\n", len(wi.Plans))
 		for _, p := range wi.Plans {
 			fmt.Printf("  [%s] %s  %s%s\n", p.Status, p.EventID, p.Summary, note(p.Comment))
+			if p.Plan != "" && p.Plan != p.Summary {
+				fmt.Println(indent(p.Plan))
+			}
 		}
 	}
 	if len(wi.Handoffs) > 0 {
 		fmt.Printf("\n--- Handoffs (%d) ---\n", len(wi.Handoffs))
 		for _, h := range wi.Handoffs {
-			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, h.From, h.To, h.Context, note(h.Comment))
+			fmt.Printf("  [%s] %s  %s -> %s: %s%s\n", h.Status, h.ID, actorName(h.From, me), actorName(h.To, me), h.Context, note(h.Comment))
 		}
 	}
 	if len(wi.Reviews) > 0 {
@@ -114,7 +122,7 @@ func printDecisions(wi *domain.WorkItem) {
 			if state == "" {
 				state = domain.DecisionPending
 			} else {
-				state += " by " + string(r.ReviewedBy)
+				state += " by " + actorName(r.ReviewedBy, me)
 			}
 			if r.Stale {
 				state += ", before the latest changes"

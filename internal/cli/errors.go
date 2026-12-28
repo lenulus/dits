@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -90,23 +91,40 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 
 // takesText lets a command's main text follow the ID, as in
 // "dits work checkpoint ACME-1 'Half done'", instead of using its flag.
-func takesText(cmd *cobra.Command, flag string) {
-	arg := " <" + flag + ">"
-	if _, required := cmd.Flags().Lookup(flag).Annotations[cobra.BashCompOneRequiredFlag]; !required {
-		arg = " [" + flag + "]"
+func takesText(cmd *cobra.Command, flag string) { textArg(cmd, flag, 1) }
+
+// textArg lets the argument after the first ids ones stand for a flag.
+func textArg(cmd *cobra.Command, flag string, ids int) {
+	f := cmd.Flags().Lookup(flag)
+	if _, required := f.Annotations[cobra.BashCompOneRequiredFlag]; required {
+		cmd.Use = strings.TrimSuffix(cmd.Use, " ["+flag+"]") + " <" + flag + ">"
+	} else {
+		cmd.Use += " [" + flag + "]"
 	}
-	cmd.Use += arg
+	f.Usage = strings.TrimSuffix(f.Usage, " (required)") + " (same as the " + flag + " argument)"
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
 		switch {
-		case len(args) == 0:
+		case len(args) < ids:
 			return errors.New("missing work item ID")
-		case len(args) == 1:
+		case len(args) == ids:
 			return nil
-		case len(args) > 2:
+		case len(args) > ids+1:
 			return fmt.Errorf("too many arguments; put the %s in quotes", flag)
 		case cmd.Flags().Changed(flag):
 			return fmt.Errorf("%s given twice, as an argument and as --%s", flag, flag)
 		}
-		return cmd.Flags().Set(flag, args[1]) // also satisfies a required flag
+		return cmd.Flags().Set(flag, args[ids]) // also satisfies a required flag
+	}
+}
+
+// helpOrUnknown is the help function: it answers "dits work nonsense --help"
+// as the mistake it is, instead of with help for something else.
+func helpOrUnknown(help func(*cobra.Command, []string)) func(*cobra.Command, []string) {
+	return func(cmd *cobra.Command, args []string) {
+		if rest := cmd.Flags().Args(); cmd.HasSubCommands() && len(rest) > 0 {
+			fmt.Fprintln(os.Stderr, errorText(unknownCommand(cmd, rest[0])))
+			os.Exit(1)
+		}
+		help(cmd, args)
 	}
 }

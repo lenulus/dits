@@ -83,6 +83,7 @@ func TestUnknownCommandsFail(t *testing.T) {
 		{[]string{"work", "claim", "ACME-1", "--for", "5m"}, `unknown command "claim"`},
 		{[]string{"work", "nonsense"}, `unknown command "nonsense"`},
 		{[]string{"meta", "label", "nonsense"}, `unknown command "nonsense" for "dits meta label"`},
+		{[]string{"work", "nonsense", "--help"}, `unknown command "nonsense" for "dits work"`},
 		{[]string{"nonsense"}, `unknown command "nonsense"`},
 		{[]string{"work", "--nonsense"}, "unknown flag"},
 	} {
@@ -129,7 +130,7 @@ func TestJSONOutput(t *testing.T) {
 	me, _ := p.json("identity", "show")["actor_id"].(string)
 	p.ok("meta", "label", "add", "--slug", "bug")
 	p.ok("work", "create", "-t", "Other")
-	tested := map[string]bool{"list": true, "ready": true}
+	tested := map[string]bool{"list": true, "ready": true, "inbox": true}
 	// check runs one command on ACME-1 and returns the given field.
 	check := func(field string, args ...string) string {
 		t.Helper()
@@ -153,6 +154,7 @@ func TestJSONOutput(t *testing.T) {
 	check("", "comment", id, "-b", "c")
 	check("previous_status", "status", id, "in_progress")
 	check("status", "status", id, "open")
+	check("priority", "priority", id, "high")
 	check("label", "label-add", id, "bug")
 	check("label", "label-remove", id, "bug")
 	check("actor", "assign", id, me)
@@ -309,4 +311,54 @@ func TestEveryCommandIsDescribed(t *testing.T) {
 		}
 	}
 	check(rootCmd)
+}
+
+func TestPlanningAndOrder(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "Parent")
+	p.ok("work", "create", "Format", "--parent", "ACME-1", "-p", "low")
+	p.ok("work", "create", "Table", "--parent", "ACME-1", "--depends-on", "ACME-2", "-p", "critical")
+	p.ok("work", "create", "Other")
+
+	ready := p.ok("work", "ready")
+	if a, b := strings.Index(ready, "ACME-4"), strings.Index(ready, "ACME-2"); a < 0 || b < a || strings.Count(ready, "\n") != 2 {
+		t.Errorf("ready:\n%s", ready)
+	}
+	if out := p.ok("work", "list"); !strings.Contains(out, "Table  (waits for ACME-2)") {
+		t.Errorf("list:\n%s", out)
+	}
+	show := p.ok("work", "show", "ACME-1")
+	if !strings.Contains(show, `parent_of ACME-3 "Table" (open)`) || !strings.Contains(show, "by you") {
+		t.Errorf("show:\n%s", show)
+	}
+	if out := p.ok("work", "close", "ACME-2"); !strings.Contains(out, "Now ready: ACME-3\n") {
+		t.Errorf("close: %s", out)
+	}
+}
+
+func TestInbox(t *testing.T) {
+	p := newProject(t)
+	me, _ := p.json("identity", "show")["actor_id"].(string)
+	if out := p.ok("work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
+		t.Errorf("empty inbox: %s", out)
+	}
+	p.ok("work", "create", "Mine")
+	p.ok("work", "assign", "ACME-1", me)
+	p.ok("work", "create", "Handed over")
+	p.ok("work", "handoff", "ACME-2", "--to", me, "--context", "Please finish")
+	p.ok("work", "plan", "ACME-2", "-s", "My own plan", "--plan", "p")
+	out := p.ok("work", "inbox")
+	for _, want := range []string{"Assigned to you", "Please finish", "handoff-accept ACME-2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "My own plan") {
+		t.Errorf("your own plan waits on others, not you:\n%s", out)
+	}
+	p.ok("work", "handoff-accept", "ACME-2")
+	p.ok("work", "close", "ACME-1")
+	if out := p.ok("work", "inbox", "--json"); out != "[]\n" {
+		t.Errorf("inbox after answering: %s", out)
+	}
 }
