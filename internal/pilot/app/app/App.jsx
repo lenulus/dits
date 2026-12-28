@@ -49,7 +49,7 @@ function App() {
 
      A new item has a made-up ID until the server answers. tempId names it, so
      that changes queued meanwhile reach the real item, or are dropped if it was
-     never created. */
+     never created. thenReload is for changes with effects this app doesn't work out. */
   const [notices, setNotices] = useState([]);
   const queue    = React.useRef(Promise.resolve());
   const pending  = React.useRef(0);
@@ -65,7 +65,7 @@ function App() {
 
   function tempIdFor(prefix) { return `${prefix}-NEW-${++tempCount.current}`; }
 
-  function persist(action, payload, tempId) {
+  function persist(action, payload, { tempId, thenReload } = {}) {
     if (window.DATA_IS_SEED) {
       notify('This is sample data because DITS could not be reached. Changes are not saved.');
       return;
@@ -85,6 +85,7 @@ function App() {
           body: JSON.stringify(body),
         });
         const out = await res.json().catch(() => ({}));
+        if (thenReload) stale.current = true;
         if (tempId && out.id) { realIds.current[tempId] = out.id; stale.current = true; }
         if (!res.ok || out.ok === false) throw new Error(out.error || `server returned ${res.status}`);
       } catch (err) {
@@ -144,10 +145,23 @@ function App() {
     },
     closeRecord: () => setActiveId(null),
     updateMilestone: (id, patch) => {
+      if ('customerVisible' in patch) patch = { customerVisible: String(patch.customerVisible) === 'true' };
+      // A plain quarter replaces any exact date, which would otherwise still be shown.
+      if ('target' in patch && !('targetISO' in patch)) patch = { ...patch, targetISO: '', targetPrecision: 'Q' };
       setMilestones(ms => ms.map(m => m.id === id ? { ...m, ...patch } : m));
       const key = Object.keys(patch)[0];
       if (key && !key.startsWith('_')) pushEvent('work.field_updated', id, `field=${key}`);
       persist('updateMilestone', { id, patch });
+    },
+    /* Files the commitment again with the new text. Both sides then have to
+       answer again, since what they accepted has changed. */
+    fileCommitment: (id, patch) => {
+      const m = milestones.find(x => x.id === id);
+      const c = { scopeSummary: m.scopeSummary, deliveryTiming: m.deliveryTiming || m.target,
+        targetOutcome: m.targetOutcome, acceptanceCriteria: m.acceptanceCriteria, ...patch };
+      setMilestones(ms => ms.map(x => x.id === id ? { ...x, ...c, specifierAck:'pending', builderAck:'pending' } : x));
+      pushEvent('work.ack_filed', id, `field=${Object.keys(patch)[0]}`);
+      persist('fileCommitment', { id, ...c }, { thenReload: true });
     },
     updateRfc: (id, patch) => {
       setRfcs(rs => rs.map(r => r.id === id ? { ...r, ...patch } : r));
@@ -195,7 +209,7 @@ function App() {
       setMilestones([m, ...milestones]);
       pushEvent('work.created', id, 'kind=milestone');
       setActiveId(id); setActiveKind('milestone');
-      persist('newMilestone', { title: m.title }, id);
+      persist('newMilestone', { title: m.title }, { tempId: id });
     },
     newRfc: () => {
       const id = tempIdFor('PROJ');
@@ -203,15 +217,15 @@ function App() {
       setRfcs([r, ...rfcs]);
       pushEvent('work.created', id, 'kind=rfc');
       setActiveId(id); setActiveKind('rfc');
-      persist('newRfc', { title: r.title }, id);
+      persist('newRfc', { title: r.title }, { tempId: id });
     },
     newDecision: () => {
       const id = tempIdFor('DB');
-      const d = { id, milestone:'PROJ-198', status:'open', opened: today(), idleDays:0, owner:'krivas', summary:'What is the impasse?' };
+      const d = { id, milestone:'', status:'open', opened: today(), idleDays:0, owner:'krivas', summary:'What is the impasse?' };
       setDecisions([d, ...decisions]);
       pushEvent('work.created', id, 'kind=decision_block');
       setActiveId(id); setActiveKind('decision');
-      persist('newDecision', { title: d.summary }, id);
+      persist('newDecision', { title: d.summary }, { tempId: id });
     },
     newBinding: () => {
       const id = 'rb-' + (bindings.length + 1);
@@ -255,7 +269,7 @@ function App() {
       setMilestones([m, ...milestones]);
       pushEvent('work.created', id, `kind=milestone · from_rfc=${rfcId}`);
       setView('portfolio'); setActiveId(id); setActiveKind('milestone'); setActiveTab(null);
-      persist('spawnMilestone', { title: m.title, rfcId }, id);
+      persist('spawnMilestone', { title: m.title, rfcId }, { tempId: id });
     },
     addDep: (id, depId) => {
       setMilestones(ms => ms.map(m => m.id === id ? { ...m, deps: [...(m.deps || []), depId] } : m));
@@ -308,7 +322,7 @@ function App() {
       persist('setAck', { id, who, ackAct: action, note });
     },
     updateAck: (id, patch) => {
-      // Generic update for sheet edits on ACK columns; records history for each ACK field changed.
+      // For sheets with ACK columns; records history for each ACK field changed.
       setMilestones(ms => ms.map(m => {
         if (m.id !== id) return m;
         const next = { ...m };
@@ -324,11 +338,7 @@ function App() {
       }));
       if (patch.specifierAck) { pushEvent('work.ack_' + patch.specifierAck, id, 'who=specifier'); persist('setAck', { id, who:'specifier', ackAct: patch.specifierAck }); }
       if (patch.builderAck)   { pushEvent('work.ack_' + patch.builderAck, id, 'who=builder'); persist('setAck', { id, who:'builder', ackAct: patch.builderAck }); }
-      if (patch.specifier || patch.builder || patch.target) {
-        const k = Object.keys(patch)[0];
-        pushEvent('work.field_updated', id, `field=${k}`);
-        persist('updateMilestone', { id, patch });
-      }
+      if (!patch.specifierAck && !patch.builderAck) actions.updateMilestone(id, patch);
     },
     acceptBoth: (id) => {
       setMilestones(ms => ms.map(m => {

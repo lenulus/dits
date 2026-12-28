@@ -561,7 +561,7 @@ function PortfolioView({ state, actions }) {
           render: (v) => renderActor(v) },
         { key:'target',   label:'Target',   width:140, group:'delivery',
           edit: ({value, row, commit, cancel}) => <TargetEditor value={value} row={row}
-            commit={(patch) => commit(patch.target)} cancel={cancel}/>,
+            commit={(patch) => { actions.updateMilestone(row.id, patch); cancel(); }} cancel={cancel}/>,
           render: renderTarget, sortable:true },
         { key:'stages',   label:'Stages',   width:280, group:'delivery', readonly:true, sortable:false,
           render: renderStages },
@@ -581,7 +581,7 @@ function PortfolioView({ state, actions }) {
         { key:'productNode', label:'Product', width:200, group:'classification',
           edit: ({value, commit, cancel}) => <TaxonomyPicker value={value} commit={commit} cancel={cancel} taxonomy="product"/>,
           render: renderProductPath },
-        { key:'scopeChanges', label:'Scope Δ', width:80, group:'signals', num:true, align:'right', sortable:true,
+        { key:'scopeChanges', label:'Scope Δ', width:80, group:'signals', num:true, align:'right', readonly:true, sortable:true,
           render: v => v === '—' || v == null ? '—' : <span style={{fontFamily:'var(--font-mono)', color: v >= 3 ? 'var(--ryg-red)' : v >= 1 ? 'var(--ryg-yellow)' : 'var(--ink-2)'}}>{v}</span> },
         { key:'depClosed', label:'Deps',    width:80, group:'signals', readonly:true,
           render: renderDepClosed },
@@ -600,7 +600,7 @@ function PortfolioView({ state, actions }) {
       activeId={activeId}
       navColumn={1}
       onSelectRow={actions.openRecord}
-      onUpdate={(id, patch) => actions.updateMilestone(id, patch)}
+      onUpdate={(id, patch) => actions.updateAck(id, patch)}
       onAddRow={() => actions.newMilestone()}
       addLabel="New milestone…"
     />
@@ -647,7 +647,7 @@ function RfcsView({ state, actions }) {
 function PilotLogView({ state, actions }) {
   const [draftKind, setDraftKind] = useState('observation');
   const [draftBody, setDraftBody] = useState('');
-  const [draftMile, setDraftMile] = useState('PROJ-198');
+  const [draftMile, setDraftMile] = useState(state.milestones[0]?.id || '');
   const taRef = React.useRef();
 
   function commit() {

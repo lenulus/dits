@@ -260,6 +260,13 @@ func roleActor(item mcp.WorkItem, role string) string {
 	return ""
 }
 
+// fieldActor returns a decision's owner or an outcome's evaluator. These are
+// plain fields: the RE vocabulary has no such roles, so DITS refuses to bind
+// them. A project that defines the role itself may still have it bound.
+func fieldActor(item mcp.WorkItem, name string) string {
+	return firstNonEmpty(item.Field(name), roleActor(item, name))
+}
+
 // latestAck returns the most recently filed ACK on the work item, or false.
 func latestAck(item mcp.WorkItem) (mcp.Ack, bool) {
 	if len(item.Acks) == 0 {

@@ -65,7 +65,7 @@ function InlineEditableField({ value, onCommit, kind, options, mono, multiline, 
   useEffect(() => setDraft(value ?? ''), [value]);
   const ref = React.useRef();
   useEffect(() => { if (editing && ref.current) { ref.current.focus(); if (ref.current.select) ref.current.select(); } }, [editing]);
-  function commit() { onCommit && onCommit(draft); setEditing(false); }
+  function commit() { if (onCommit && draft !== (value ?? '')) onCommit(draft); setEditing(false); }
   function cancel() { setDraft(value); setEditing(false); }
   function onKey(e) {
     if (e.key === 'Escape') { e.preventDefault(); cancel(); }
@@ -157,7 +157,7 @@ function MilestoneAck({ record, actions }) {
       {/* THE CONTRACT — what we are committing to */}
       <div className="so-section">
         <span>The commitment</span>
-        <span className="so-section__hint">what the Specifier and Builder are aligning to: scope, schedule, outcome</span>
+        <span className="so-section__hint">what the Specifier and Builder are aligning to · changing the text puts both ACKs back to pending</span>
       </div>
       <FieldRow label="Delivery target">
         {editingTarget ? (
@@ -188,18 +188,18 @@ function MilestoneAck({ record, actions }) {
       <FieldRow label="Scope">
         <InlineEditableField multiline
           placeholder="What this milestone commits to. Be specific."
-          value={record._scope || 'Stand up the substrate primitives for ACK lifecycle and emit signed events for filing, accepting, rejecting, and amending. Builder owns commit; Specifier owns amendments.'}
-          onCommit={v => actions.updateMilestone(record.id, {_scope: v})}/>
+          value={record.scopeSummary}
+          onCommit={v => actions.fileCommitment(record.id, {scopeSummary: v})}/>
       </FieldRow>
       <FieldRow label="Target outcome">
         <InlineEditableField multiline
-          value={record._outcome || 'Reducer + scheduler can express the full ACK lifecycle end-to-end with no out-of-band state.'}
-          onCommit={v => actions.updateMilestone(record.id, {_outcome:v})}/>
+          value={record.targetOutcome} placeholder="What will be true once this lands."
+          onCommit={v => actions.fileCommitment(record.id, {targetOutcome: v})}/>
       </FieldRow>
       <FieldRow label="Acceptance">
         <InlineEditableField multiline
-          value={record._accept || 'All five ACK events round-trip through the v2 query API with full attribution. Diagnostic surfaces flag any drift. No state changes occur without an event in the DAG.'}
-          onCommit={v => actions.updateMilestone(record.id, {_accept:v})}/>
+          value={record.acceptanceCriteria} placeholder="How both sides will know it is done."
+          onCommit={v => actions.fileCommitment(record.id, {acceptanceCriteria: v})}/>
       </FieldRow>
 
       {/* Stages preview */}
@@ -650,9 +650,9 @@ function RfcDetail({ record, actions, state }) {
       <div className="so-section">Acceptance criteria</div>
       <div className="so-line">
         <span className="val" style={{paddingLeft:0}}>
-          <InlineEditableField multiline value={record._accept || ''}
+          <InlineEditableField multiline value={record.acceptance}
             placeholder="What this RFC must satisfy to move to backlog."
-            onCommit={v => actions.updateRfc(record.id, {_accept:v})}/>
+            onCommit={v => actions.updateRfc(record.id, {acceptance:v})}/>
         </span>
       </div>
 

@@ -124,10 +124,12 @@ func selectCurrentFor(col string, w mcp.WorkItem) string {
 
 func currentActorFor(col string, w mcp.WorkItem) string {
 	switch col {
-	case "specifier", "builder", "pilot", "owner":
+	case "specifier", "builder", "pilot":
 		return roleActor(w, col)
+	case "owner":
+		return fieldActor(w, "owner")
 	case "by":
-		return roleActor(w, "evaluator")
+		return fieldActor(w, "evaluator")
 	}
 	return ""
 }
@@ -159,7 +161,7 @@ func textCurrentFor(col string, w mcp.WorkItem) string {
 //	target              → FieldSet target (+ target_precision)
 //	specifier/builder/… → BindRole / actor sheet rebind
 //	product/org         → Classify (declassify-then-classify on change)
-//	specAck/buildAck    → AckAccept / AckReject (pending = no-op note)
+//	specAck/buildAck    → AckAccept / AckReject / AckClear
 func (s *Server) sheetEditCommit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
@@ -199,11 +201,9 @@ func (s *Server) applyCellMutation(ctx context.Context, id, col, val string, r *
 	case "value":
 		return s.Client.FieldSet(ctx, id, "value", val)
 	case "title", "summary":
-		// No generic title mutator on the client; project as a field so the
-		// edit is a signed event (the panel owns the canonical title rename).
-		return s.Client.FieldSet(ctx, id, "title", val)
+		return s.Client.SetTitle(ctx, id, val)
 	case "note", "body":
-		return s.Client.FieldSet(ctx, id, "body", val)
+		return s.Client.SetBody(ctx, id, val)
 	case "target":
 		prec := r.FormValue("precision")
 		if prec == "" {
@@ -213,10 +213,12 @@ func (s *Server) applyCellMutation(ctx context.Context, id, col, val string, r *
 			return err
 		}
 		return s.Client.FieldSet(ctx, id, "target_precision", prec)
-	case "specifier", "builder", "pilot", "owner":
+	case "specifier", "builder", "pilot":
 		return s.bindOrUnbind(ctx, id, col, val)
+	case "owner":
+		return s.Client.FieldSet(ctx, id, "owner", val)
 	case "by":
-		return s.bindOrUnbind(ctx, id, "evaluator", val)
+		return s.Client.FieldSet(ctx, id, "evaluator", val)
 	case "actor":
 		// Roles sheet: row id is "<milestone>:<role>:<oldActor>".
 		mid, role, old := splitRoleRow(id)
@@ -243,34 +245,48 @@ func (s *Server) applyCellMutation(ctx context.Context, id, col, val string, r *
 		case "rejected":
 			return s.Client.AckReject(ctx, id, who, "Rejected from sheet.")
 		default:
-			return nil // pending: nothing to commit
+			return s.Client.AckClear(ctx, id, who)
 		}
 	}
 	return mcp.ErrNotImplemented
 }
 
-// bindOrUnbind rebinds a single-actor role: unbind any current holder, then
-// bind the new actor (empty val = unassign).
+// bindOrUnbind sets who holds a role, replacing any current holder (empty actor
+// = unassign). An unbind must name the current holder, or it does nothing.
 func (s *Server) bindOrUnbind(ctx context.Context, id, role, actor string) error {
-	if cur := roleActorByID(ctx, s.Client, id, role); cur != "" && cur != actor {
-		_ = s.Client.UnbindRole(ctx, id, role, cur)
+	if actor != "" {
+		return s.Client.BindRole(ctx, id, role, actor)
 	}
-	if actor == "" {
-		return nil
+	w, err := s.Client.WorkGet(ctx, id)
+	if err != nil {
+		return err
 	}
-	return s.Client.BindRole(ctx, id, role, actor)
+	if cur := roleActor(w, role); cur != "" {
+		return s.Client.UnbindRole(ctx, id, role, cur)
+	}
+	return nil
 }
 
-// reclassify moves a work item to a node within a taxonomy (declassify the old
-// node first so single-classification taxonomies stay clean; "" = declassify).
+// reclassify moves a work item to a node within a taxonomy ("" = declassify).
+// The new node is added before the old ones go, so a refusal loses nothing.
 func (s *Server) reclassify(ctx context.Context, id, taxonomy, node string) error {
-	if cur := classByID(ctx, s.Client, id, taxonomy); cur != "" && cur != node {
-		_ = s.Client.Declassify(ctx, id, taxonomy, cur)
+	w, err := s.Client.WorkGet(ctx, id)
+	if err != nil {
+		return err
 	}
-	if node == "" {
-		return nil
+	if node != "" {
+		if err := s.Client.Classify(ctx, id, taxonomy, node); err != nil {
+			return err
+		}
 	}
-	return s.Client.Classify(ctx, id, taxonomy, node)
+	for _, c := range w.Classifications {
+		if c.TaxonomySlug == taxonomy && c.NodeSlug != node {
+			if err := s.Client.Declassify(ctx, id, taxonomy, c.NodeSlug); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // cellFragment re-renders one cell's display HTML after a mutation. It reuses
@@ -289,10 +305,12 @@ func (s *Server) cellFragment(id, col string, w mcp.WorkItem) template.HTML {
 		return valuePill(w.Field("value"))
 	case "target":
 		return targetCell(w.Target(), w.TargetPrecision())
-	case "specifier", "builder", "pilot", "owner":
+	case "specifier", "builder", "pilot":
 		return actorCell(roleActor(w, col))
+	case "owner":
+		return actorCell(fieldActor(w, "owner"))
 	case "by":
-		return actorCell(roleActor(w, "evaluator"))
+		return actorCell(fieldActor(w, "evaluator"))
 	case "actor":
 		_, role, _ := splitRoleRow(id)
 		return actorCell(roleActor(w, role))

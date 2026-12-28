@@ -14,6 +14,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -37,7 +38,7 @@ type mutateReq struct {
 
 	// ACK lifecycle.
 	Who    string `json:"who"`    // specifier | builder
-	AckAct string `json:"ackAct"` // accepted | rejected | cleared
+	AckAct string `json:"ackAct"` // accepted | rejected | pending
 	Note   string `json:"note"`
 
 	// ACK file fields.
@@ -91,8 +92,8 @@ func (s *Server) postAPIMutate(w http.ResponseWriter, r *http.Request) {
 }
 
 // dispatchMutate routes one action to its mcp.Client mutator(s). Unknown
-// actions are a no-op success so a new prototype action never 502s the UI
-// before its server mapping lands. newID is set by actions that create an item.
+// actions and fields are errors: the app must not show a change as saved when
+// nothing was. newID is set by actions that create an item.
 func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID string, err error) {
 	c := s.Client
 	switch req.Action {
@@ -113,7 +114,7 @@ func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID strin
 			amendType = "scope_change"
 		}
 		return "", c.AckAmend(ctx, req.ID, amendType, nil, req.Note)
-	case "ackFile":
+	case "fileCommitment":
 		return "", c.AckFile(ctx, req.ID, req.ScopeSummary, req.DeliveryTiming, req.TargetOutcome, req.AcceptanceCriteria)
 
 	case "addStatusUpdate":
@@ -131,10 +132,7 @@ func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID strin
 
 	case "updateBinding":
 		// A binding edit sets the actor on a role; clearing it unbinds.
-		if req.Actor == "" {
-			return "", c.UnbindRole(ctx, req.ID, req.Role, req.Actor)
-		}
-		return "", c.BindRole(ctx, req.ID, req.Role, req.Actor)
+		return "", s.bindOrUnbind(ctx, req.ID, req.Role, req.Actor)
 
 	case "addDep":
 		return "", c.Link(ctx, req.ID, "depends_on", req.Dep)
@@ -163,9 +161,7 @@ func (s *Server) dispatchMutate(ctx context.Context, req mutateReq) (newID strin
 		return "", s.applyOutcomePatch(ctx, req.ID, req.Patch)
 
 	default:
-		// Unknown action: succeed silently so an unmapped prototype action does
-		// not surface as a write failure. Server-side mappings catch up later.
-		return "", nil
+		return "", fmt.Errorf("unknown action %q", req.Action)
 	}
 }
 
@@ -199,30 +195,46 @@ func (s *Server) applyPatch(ctx context.Context, id string, patch map[string]any
 			if err := c.FieldSet(ctx, id, "customer_visible", boolStr(v)); err != nil {
 				return err
 			}
+		case "targetISO":
+			if err := c.FieldSet(ctx, id, "target_iso", str(v)); err != nil {
+				return err
+			}
+		case "acceptance":
+			if err := c.FieldSet(ctx, id, "acceptance_criteria", str(v)); err != nil {
+				return err
+			}
+		case "statusNarrative":
+			if str(v) == "" {
+				return errors.New("a status update can't be empty")
+			}
+			if err := c.Observe(ctx, id, str(v), obsData(mcp.ObsData{EntryType: "status"})); err != nil {
+				return err
+			}
 		case "specifier", "builder", "pilot":
-			if err := bindOrUnbind(ctx, c, id, k, str(v)); err != nil {
+			if err := s.bindOrUnbind(ctx, id, k, str(v)); err != nil {
 				return err
 			}
 		case "orgNode":
-			if err := classifyOrDeclassify(ctx, c, id, "org", str(v)); err != nil {
+			if err := s.reclassify(ctx, id, "org", str(v)); err != nil {
 				return err
 			}
 		case "productNode":
-			if err := classifyOrDeclassify(ctx, c, id, "product", str(v)); err != nil {
+			if err := s.reclassify(ctx, id, "product", str(v)); err != nil {
 				return err
 			}
 		case "summary", "body":
 			if err := c.SetBody(ctx, id, str(v)); err != nil {
 				return err
 			}
-			// Keys prefixed "_" or unknown are prototype-local view state — ignore.
+		default:
+			return fmt.Errorf("%s can't be edited here", k)
 		}
 	}
 	return nil
 }
 
 // applyDecisionPatch maps a DecisionBlock patch: status → SetStatus (resolved /
-// escalated drive the lifecycle), summary → SetBody.
+// escalated drive the lifecycle), summary → SetTitle, owner → FieldSet.
 func (s *Server) applyDecisionPatch(ctx context.Context, id string, patch map[string]any) error {
 	c := s.Client
 	for k, v := range patch {
@@ -231,16 +243,23 @@ func (s *Server) applyDecisionPatch(ctx context.Context, id string, patch map[st
 			if err := c.SetStatus(ctx, id, str(v)); err != nil {
 				return err
 			}
-		case "summary", "body":
-			if err := c.SetBody(ctx, id, str(v)); err != nil {
+		case "summary": // shown from the title
+			if err := c.SetTitle(ctx, id, str(v)); err != nil {
 				return err
 			}
+		case "owner":
+			if err := c.FieldSet(ctx, id, "owner", str(v)); err != nil {
+				return err
+			}
+		case "idleDays": // computed; the app sends it along with a status
+		default:
+			return fmt.Errorf("%s can't be edited here", k)
 		}
 	}
 	return nil
 }
 
-// applyOutcomePatch maps an OutcomeAssessment patch: result/value → FieldSet,
+// applyOutcomePatch maps an OutcomeAssessment patch: result/value/by → FieldSet,
 // note → SetBody, status → SetStatus.
 func (s *Server) applyOutcomePatch(ctx context.Context, id string, patch map[string]any) error {
 	c := s.Client
@@ -262,40 +281,28 @@ func (s *Server) applyOutcomePatch(ctx context.Context, id string, patch map[str
 			if err := c.SetStatus(ctx, id, str(v)); err != nil {
 				return err
 			}
+		case "by":
+			if err := c.FieldSet(ctx, id, "evaluator", str(v)); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%s can't be edited here", k)
 		}
 	}
 	return nil
 }
 
-// ackAction maps a prototype ACK verb (accepted/rejected/cleared) to the
-// client. "cleared" has no direct tool; it rides an amendment elsewhere, so
-// here it is a no-op (the optimistic UI already reflects it).
+// ackAction maps an ACK state picked in the app to the client.
 func ackAction(ctx context.Context, c mcp.Client, id, who, action, note string) error {
 	switch action {
 	case "accepted":
 		return c.AckAccept(ctx, id, who, note)
 	case "rejected":
 		return c.AckReject(ctx, id, who, note)
-	default:
-		return nil
+	case "pending":
+		return c.AckClear(ctx, id, who)
 	}
-}
-
-// bindOrUnbind binds role→actor, or unbinds the role when actor is empty.
-func bindOrUnbind(ctx context.Context, c mcp.Client, id, role, actor string) error {
-	if actor == "" {
-		return c.UnbindRole(ctx, id, role, "")
-	}
-	return c.BindRole(ctx, id, role, actor)
-}
-
-// classifyOrDeclassify sets the work item's node within taxonomy, or
-// declassifies it from that taxonomy when node is empty.
-func classifyOrDeclassify(ctx context.Context, c mcp.Client, id, taxonomy, node string) error {
-	if node == "" {
-		return c.Declassify(ctx, id, taxonomy, "")
-	}
-	return c.Classify(ctx, id, taxonomy, node)
+	return fmt.Errorf("unknown ACK state %q", action)
 }
 
 // obsData marshals an ObsData blob for an Observe call (best-effort; an

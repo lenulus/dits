@@ -154,7 +154,8 @@ function Sheet({
     setEditing({ rowKey: rowKey(row), colKey: col.key });
   }
   function commitEdit(row, col, val) {
-    onUpdate && onUpdate(rowKey(row), { [col.key]: val });
+    const changed = String(val ?? '') !== String(row[col.key] ?? '');
+    if (changed && onUpdate) onUpdate(rowKey(row), { [col.key]: val });
     setEditing(null);
   }
   function cancelEdit() { setEditing(null); }

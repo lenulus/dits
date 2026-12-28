@@ -427,6 +427,7 @@ type Client interface {
 	AckFile(ctx context.Context, id, scopeSummary, deliveryTiming, targetOutcome, acceptanceCriteria string) error
 	AckAccept(ctx context.Context, id, who, note string) error
 	AckReject(ctx context.Context, id, who, note string) error
+	AckClear(ctx context.Context, id, who string) error // back to pending
 	AckAmend(ctx context.Context, id, amendmentType string, fields []string, reason string) error
 
 	// Generic projection (methodology state). FieldSet writes a scalar
@@ -660,6 +661,10 @@ func (c *client) AckReject(ctx context.Context, id, who, note string) error {
 	return c.callVoid(ctx, "dits_ack_reject", map[string]any{"id": id, "who": who, "note": note})
 }
 
+func (c *client) AckClear(ctx context.Context, id, who string) error {
+	return c.callVoid(ctx, "dits_ack_clear", map[string]any{"id": id, "who": who})
+}
+
 func (c *client) AckAmend(ctx context.Context, id, amendmentType string, fields []string, reason string) error {
 	args := map[string]any{"id": id, "amendment_type": amendmentType, "reason": reason}
 	if len(fields) > 0 {
@@ -850,6 +855,7 @@ func (stubClient) AckFile(context.Context, string, string, string, string, strin
 }
 func (stubClient) AckAccept(context.Context, string, string, string) error { return ErrNotImplemented }
 func (stubClient) AckReject(context.Context, string, string, string) error { return ErrNotImplemented }
+func (stubClient) AckClear(context.Context, string, string) error          { return ErrNotImplemented }
 func (stubClient) AckAmend(context.Context, string, string, []string, string) error {
 	return ErrNotImplemented
 }

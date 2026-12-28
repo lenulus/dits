@@ -176,6 +176,11 @@ type apiMilestone struct {
 	Deps            []string       `json:"deps"`
 	FromRfc         string         `json:"fromRfc,omitempty"`
 	Parent          string         `json:"parent,omitempty"`
+	// The commitment currently filed for the ACKs, empty if none is.
+	ScopeSummary       string `json:"scopeSummary"`
+	DeliveryTiming     string `json:"deliveryTiming"`
+	TargetOutcome      string `json:"targetOutcome"`
+	AcceptanceCriteria string `json:"acceptanceCriteria"`
 }
 
 type apiRFC struct {
@@ -189,6 +194,7 @@ type apiRFC struct {
 	Sig        string `json:"sig"`
 	ApprovedAt string `json:"approvedAt,omitempty"`
 	Summary    string `json:"summary"`
+	Acceptance string `json:"acceptance"`
 }
 
 type apiLogEntry struct {
@@ -540,6 +546,10 @@ func buildAPIMilestone(m mcp.WorkItem, shared map[string]string, ackEvents map[s
 		FromRfc:         resolveShared(shared, m.FromRFC()),
 		Parent:          resolveShared(shared, parentOf(m)),
 	}
+	if a, ok := latestAck(m); ok {
+		row.ScopeSummary, row.DeliveryTiming = a.ScopeSummary, a.DeliveryTiming
+		row.TargetOutcome, row.AcceptanceCriteria = a.TargetOutcome, a.AcceptanceCriteria
+	}
 	return row
 }
 
@@ -819,6 +829,7 @@ func buildAPIRFCs(items []mcp.WorkItem) []apiRFC {
 			Sig:        shortSig(latestEventSig(r)),
 			ApprovedAt: r.Field("approved_at"),
 			Summary:    firstNonEmpty(r.Body, r.Title),
+			Acceptance: r.Field("acceptance_criteria"),
 		})
 	}
 	return out
@@ -876,7 +887,7 @@ func buildAPIDecisions(items []mcp.WorkItem, shared map[string]string) []apiDeci
 			Status:    it.Status,
 			Opened:    shortDayTS(it.CreatedAt),
 			IdleDays:  idleDays(it),
-			Owner:     roleActor(it, "owner"),
+			Owner:     fieldActor(it, "owner"),
 			Summary:   firstNonEmpty(it.Title, it.Body),
 		})
 	}
@@ -895,7 +906,7 @@ func buildAPIOutcomes(items []mcp.WorkItem, shared map[string]string) []apiOutco
 			Due:       firstNonEmpty(shortDayTS(it.Field("sla_due")), "—"),
 			Result:    firstNonEmpty(it.Field("verdict"), "—"),
 			Value:     firstNonEmpty(it.Field("value"), "—"),
-			By:        roleActor(it, "evaluator"),
+			By:        fieldActor(it, "evaluator"),
 			Note:      it.Body,
 		})
 	}

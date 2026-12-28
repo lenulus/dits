@@ -647,7 +647,7 @@ func decisionDetailBody(item mcp.WorkItem) template.HTML {
 	idle := decisionIdleDays(item)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<div class="so-meta">%s<span>idle %dd</span></div>`, statusPill(item.Status), idle)
-	fmt.Fprintf(&b, `<div class="so-line"><span class="lab">Owner</span><span class="val">%s</span></div>`, actorCell(roleActor(item, "owner")))
+	fmt.Fprintf(&b, `<div class="so-line"><span class="lab">Owner</span><span class="val">%s</span></div>`, actorCell(fieldActor(item, "owner")))
 	fmt.Fprintf(&b, `<div class="so-line"><span class="lab">Summary</span><span class="val" style="white-space:pre-wrap">%s</span></div>`, esc(orDash(item.Body)))
 	if item.Status == "open" && idle >= 5 {
 		cls := "cdiag"

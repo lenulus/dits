@@ -231,6 +231,7 @@ func (f *fakeClient) AckFile(context.Context, string, string, string, string, st
 }
 func (f *fakeClient) AckAccept(context.Context, string, string, string) error { return nil }
 func (f *fakeClient) AckReject(context.Context, string, string, string) error { return nil }
+func (f *fakeClient) AckClear(context.Context, string, string) error { return nil }
 func (f *fakeClient) AckAmend(context.Context, string, string, []string, string) error {
 	return nil
 }

@@ -838,7 +838,7 @@ func buildDecisionsSheet(items []mcp.WorkItem, shared map[string]string) *web.Sh
 			"milestone": {HTML: milestoneRef(resolveShared(shared, parentMilestone(it)))},
 			"summary":   {Raw: truncate(firstNonEmpty(it.Title, it.Body), 120)},
 			"status":    {HTML: statusPill(it.Status)},
-			"owner":     {HTML: actorCell(roleActor(it, "owner"))},
+			"owner":     {HTML: actorCell(fieldActor(it, "owner"))},
 			"opened":    {HTML: monoDay(it.CreatedAt)},
 			"idle":      {HTML: idlePill(idle)},
 		}})
@@ -868,7 +868,7 @@ func buildOutcomesSheet(items []mcp.WorkItem, shared map[string]string) *web.She
 			"due":       {HTML: monoDay(it.Field("sla_due"))},
 			"verdict":   {HTML: verdictPill(it.Field("verdict"))},
 			"value":     {HTML: valuePill(it.Field("value"))},
-			"by":        {HTML: actorCell(roleActor(it, "evaluator"))},
+			"by":        {HTML: actorCell(fieldActor(it, "evaluator"))},
 			"note":      {Raw: truncate(it.Body, 140)},
 		}})
 	}
