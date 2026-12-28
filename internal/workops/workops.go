@@ -929,7 +929,6 @@ func (w *WorkOps) next(ctx context.Context, kind string) (domain.WorkItemID, err
 		return "", err
 	}
 	var open []domain.WorkItem
-	leased := 0
 	for _, wi := range q.Items() {
 		if q.IsDone(&wi) {
 			continue
@@ -941,27 +940,41 @@ func (w *WorkOps) next(ctx context.Context, kind string) (domain.WorkItemID, err
 		}
 		if kind == "" || wi.Kind == kind {
 			open = append(open, wi)
-			if wi.LeaseHolder != nil {
-				leased++
-			}
 		}
 	}
 	if mine := q.ReadyFor(w.ActorID(), open); len(mine) > 0 {
 		return mine[0].ID, nil
+	}
+	return "", NothingFree(q, open, kind)
+}
+
+// NothingFree says why there is nothing to pick up among the items of a kind,
+// or of all kinds if that is "": all are done, or others have them, or they wait.
+func NothingFree(q *domain.Queue, items []domain.WorkItem, kind string) error {
+	var open []domain.WorkItem
+	leased := 0
+	for _, wi := range items {
+		if q.IsDone(&wi) {
+			continue
+		}
+		open = append(open, wi)
+		if wi.LeaseHolder != nil {
+			leased++
+		}
 	}
 	of := ""
 	if kind != "" {
 		of = " of kind " + kind
 	}
 	if len(open) == 0 {
-		return "", &AllDoneError{fmt.Sprintf("there is no unfinished work%s, so nothing to wait for", of)}
+		return &AllDoneError{fmt.Sprintf("there is no unfinished work%s, so nothing to wait for", of)}
 	}
 	others := len(q.Ready(open))
 	text := fmt.Sprintf("nothing%s is free now: %d leased, %d waiting for something", of, leased, len(open)-leased-others)
 	if others > 0 {
 		text += fmt.Sprintf(", %d meant for others", others)
 	}
-	return "", &NothingFreeError{text + ". See who and what with: dits work list"}
+	return &NothingFreeError{text}
 }
 
 func (w *WorkOps) leaseHere(ctx context.Context, pick picker) (*LeaseResult, error) {

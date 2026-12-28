@@ -246,3 +246,25 @@ func TestListIsShort(t *testing.T) {
 	assert.NotContains(t, out, "Long story")
 	assert.Contains(t, ann("dits_work_show", args{"id": "TEST-1"}), "Long story")
 }
+
+func TestEmptyListSaysWhy(t *testing.T) {
+	root := newProject(t)
+	ann, _ := agentTools(t, root, "ann")
+	ready := args{"ready": true}
+	assert.Contains(t, ann("dits_work_list", ready), "no items yet")
+	ann("dits_work_create", args{"title": "A"})
+	ann("dits_work_create", args{"title": "B", "depends_on": []string{"TEST-1"}})
+	ann("dits_work_lease", args{"id": "TEST-1"})
+	out := ann("dits_work_list", ready)
+	assert.True(t, strings.HasPrefix(out, "[]"), out)
+	assert.Contains(t, out, "unfinished work, but nothing is free now: 1 leased, 1 waiting for something")
+	assert.Contains(t, ann("dits_work_list", args{"ready": true, "kind": "decision"}), "no unfinished work of kind decision")
+	assert.Contains(t, ann("dits_work_list", args{"blocked": true}), "No item fits")
+	ann("dits_work_complete", args{"id": "TEST-1"})
+	assert.NotContains(t, ann("dits_work_list", ready), "unfinished")
+	ann("dits_work_lease", args{"id": "TEST-2"})
+	ann("dits_work_complete", args{"id": "TEST-2"})
+	for _, a := range []args{ready, nil} {
+		assert.Contains(t, ann("dits_work_list", a), "All done")
+	}
+}

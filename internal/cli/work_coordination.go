@@ -56,9 +56,9 @@ var workLeaseCmd = &cobra.Command{
 			res, err = w.LeaseNext(ctx, kind, offline, wait)
 			if errors.As(err, new(*workops.NothingFreeError)) {
 				if wait > 0 {
-					err = fmt.Errorf("waited %s, but %w. To go on waiting, run this again", wait, err)
+					err = fmt.Errorf("waited %s, but %w. See who and what with: dits work list. To go on waiting, run this again", wait, err)
 				} else {
-					err = fmt.Errorf("%w. To wait for an item, add --wait", err)
+					err = fmt.Errorf("%w. See who and what with: dits work list. To wait for an item, add --wait", err)
 				}
 			}
 		} else {

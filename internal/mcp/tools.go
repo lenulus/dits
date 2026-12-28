@@ -585,6 +585,24 @@ func inbox(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (an
 	return map[string]any{"inbox": out, "count": len(out)}, nil
 }
 
+// whyNone explains an empty list: agents could not tell whether to wait for
+// work or whether all was done. found is what there is before leaving out what
+// is not ready.
+func whyNone(q *domain.Queue, found []domain.WorkItem, filter store.WorkItemFilter) string {
+	all := q.Items()
+	if len(all) == 0 {
+		return "There are no items yet. Add one with dits_work_create."
+	}
+	if filter.Status != "" || filter.ClaimedBy != "" || filter.Blocked != nil {
+		return "No item fits all that you asked for."
+	}
+	why := workops.NothingFree(q, found, filter.Kind)
+	if errors.As(why, new(*workops.NothingFreeError)) {
+		return fmt.Sprintf("There is unfinished work, but %v. See who and what without ready. To wait for an item, use dits_work_lease with next and wait.", why)
+	}
+	return fmt.Sprintf("All done: %v. include_closed shows what was finished.", why)
+}
+
 func listItems(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
 	w.Refresh(ctx)
 	filter := store.WorkItemFilter{Status: req.GetString("status", ""), Kind: req.GetString("kind", "")}
@@ -607,14 +625,19 @@ func listItems(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest)
 	if err != nil {
 		return nil, err
 	}
+	found := items
 	if req.GetBool("ready", false) {
-		items = q.Ready(items)
+		items = q.Ready(found)
 	}
 	who, err := w.People(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return workops.ItemRows(q, items, who), nil
+	res, err := jsonResult(workops.ItemRows(q, items, who))
+	if err == nil && len(items) == 0 {
+		res.Content = append(res.Content, mcp.NewTextContent(whyNone(q, found, filter)))
+	}
+	return res, err
 }
 
 func showProject(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {
