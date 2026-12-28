@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -372,7 +373,7 @@ func TestV1_BlobCheckUploadDownload(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	// Download non-existent.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/blobs/sha256:nonexistent", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/blobs/sha256:"+strings.Repeat("0", 64), nil)
 	w = httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -563,4 +564,22 @@ func syncHTTP(t *testing.T, serverURL string, req *dsync.SyncRequest) *dsync.Syn
 	var syncResp dsync.SyncResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&syncResp))
 	return &syncResp
+}
+
+func TestV1_BlobsRefuseOtherPaths(t *testing.T) {
+	srv, _ := setupServer(t)
+	do := func(method, path, body string) int {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w.Code
+	}
+	for _, hash := range []string{"../../../../../../../../etc/passwd", "sha256:../../../../../../../../etc/passwd", "/etc/passwd", "sha256:abc", ""} {
+		body, err := json.Marshal(map[string]any{"hashes": []string{hash}})
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, do(http.MethodPost, "/api/v1/blobs/check", string(body)), hash)
+		if hash != "" {
+			assert.Equal(t, http.StatusBadRequest, do(http.MethodGet, "/api/v1/blobs/"+url.PathEscape(hash), ""), hash)
+			assert.Equal(t, http.StatusBadRequest, do(http.MethodPut, "/api/v1/blobs/"+url.PathEscape(hash), "x"), hash)
+		}
+	}
 }

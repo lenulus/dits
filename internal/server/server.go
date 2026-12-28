@@ -215,6 +215,10 @@ func (s *Server) handleBlobCheck(w http.ResponseWriter, r *http.Request) {
 	resp := blobCheckResponse{Present: []string{}, Missing: []string{}}
 	for _, h := range req.Hashes {
 		exists, err := s.blobs.Has(r.Context(), h)
+		if errors.Is(err, blob.ErrInvalidHash) {
+			s.jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err != nil {
 			s.jsonError(w, "internal error", http.StatusInternalServerError)
 			return
@@ -255,6 +259,10 @@ func (s *Server) handleBlobDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rc, err := s.blobs.Get(r.Context(), hash)
+	if errors.Is(err, blob.ErrInvalidHash) {
+		s.jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		s.jsonError(w, "blob not found", http.StatusNotFound)
 		return

@@ -25,16 +25,19 @@ func NewFSStore(root string) (*FSStore, error) {
 	return &FSStore{root: root}, nil
 }
 
-func (s *FSStore) blobPath(hash string) string {
-	hex := StripPrefix(hash)
-	if len(hex) < 4 {
-		return filepath.Join(s.root, hex)
+func (s *FSStore) blobPath(hash string) (string, error) {
+	if !ValidHash(hash) {
+		return "", fmt.Errorf("%w: %.100q", ErrInvalidHash, hash)
 	}
-	return filepath.Join(s.root, hex[:2], hex[2:4], hex)
+	hex := hash[len(HashPrefix):]
+	return filepath.Join(s.root, hex[:2], hex[2:4], hex), nil
 }
 
 func (s *FSStore) Put(_ context.Context, hash string, r io.Reader) error {
-	path := s.blobPath(hash)
+	path, err := s.blobPath(hash)
+	if err != nil {
+		return err
+	}
 
 	// Check if already exists (content-addressed = idempotent).
 	if _, err := os.Stat(path); err == nil {
@@ -81,7 +84,11 @@ func (s *FSStore) Put(_ context.Context, hash string, r io.Reader) error {
 }
 
 func (s *FSStore) Get(_ context.Context, hash string) (io.ReadCloser, error) {
-	f, err := os.Open(s.blobPath(hash))
+	path, err := s.blobPath(hash)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("blob not found: %s", hash)
@@ -92,7 +99,11 @@ func (s *FSStore) Get(_ context.Context, hash string) (io.ReadCloser, error) {
 }
 
 func (s *FSStore) Has(_ context.Context, hash string) (bool, error) {
-	_, err := os.Stat(s.blobPath(hash))
+	path, err := s.blobPath(hash)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
@@ -103,7 +114,11 @@ func (s *FSStore) Has(_ context.Context, hash string) (bool, error) {
 }
 
 func (s *FSStore) Delete(_ context.Context, hash string) error {
-	err := os.Remove(s.blobPath(hash))
+	path, err := s.blobPath(hash)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(path)
 	if err != nil && os.IsNotExist(err) {
 		return nil
 	}

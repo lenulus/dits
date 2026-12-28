@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lenulus/pf/internal/blob"
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
 	dsync "github.com/lenulus/pf/internal/sync"
@@ -164,27 +165,22 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 	return result, nil
 }
 
+// collectArtifactHashes returns the files that events refer to, each once.
+// Others may have sent the events, so a hash can be anything: those that no
+// file can have are left out.
 func collectArtifactHashes(events []domain.Event) []string {
-	seen := make(map[string]struct{})
+	seen := make(map[string]bool)
 	var hashes []string
 	for _, e := range events {
-		switch e.Type {
-		case domain.EventWorkArtifactAdded:
-			var p domain.ArtifactAddedPayload
-			if err := json.Unmarshal(e.Payload, &p); err == nil {
-				if _, ok := seen[p.ContentHash]; !ok {
-					seen[p.ContentHash] = struct{}{}
-					hashes = append(hashes, p.ContentHash)
-				}
-			}
-		case domain.EventWorkEvidenceAttached:
-			var p domain.EvidenceAttachedPayload
-			if err := json.Unmarshal(e.Payload, &p); err == nil {
-				if _, ok := seen[p.ContentHash]; !ok {
-					seen[p.ContentHash] = struct{}{}
-					hashes = append(hashes, p.ContentHash)
-				}
-			}
+		if e.Type != domain.EventWorkArtifactAdded && e.Type != domain.EventWorkEvidenceAttached {
+			continue
+		}
+		var p struct { // both kinds have it
+			ContentHash string `json:"content_hash"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil && blob.ValidHash(p.ContentHash) && !seen[p.ContentHash] {
+			seen[p.ContentHash] = true
+			hashes = append(hashes, p.ContentHash)
 		}
 	}
 	return hashes

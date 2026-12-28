@@ -75,7 +75,7 @@ func TestFSStore_NotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	_, err = store.Get(ctx, "sha256:nonexistent")
+	_, err = store.Get(ctx, "sha256:"+strings.Repeat("0", 64))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
@@ -89,4 +89,29 @@ func TestComputeFileHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(hash, HashPrefix))
 	assert.Equal(t, int64(12), size)
+}
+
+func TestFSStore_RefusesOtherPaths(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	require.NoError(t, os.WriteFile(secret, []byte("x"), 0o600))
+	store, err := NewFSStore(filepath.Join(dir, "blobs"))
+	require.NoError(t, err)
+	good := strings.Repeat("a", 64)
+	for _, hash := range []string{
+		"", "sha256:", "ab", good, "sha256:" + good[1:], "sha256:" + good + "a", "sha256:" + good + "\n", "sha256:" + strings.ToUpper(good),
+		"../secret", "sha256:../secret", "../../../secret", "sha256:../../../secret", secret, "sha256:" + good[:61] + "/..",
+	} {
+		_, err := store.Has(ctx, hash)
+		require.ErrorIs(t, err, ErrInvalidHash, "Has %q", hash)
+		_, err = store.Get(ctx, hash)
+		require.ErrorIs(t, err, ErrInvalidHash, "Get %q", hash)
+		require.ErrorIs(t, store.Put(ctx, hash, strings.NewReader("x")), ErrInvalidHash, "Put %q", hash)
+		require.ErrorIs(t, store.Delete(ctx, hash), ErrInvalidHash, "Delete %q", hash)
+	}
+	require.FileExists(t, secret)
+	left, err := os.ReadDir(filepath.Join(dir, "blobs"))
+	require.NoError(t, err)
+	require.Empty(t, left, "a refused hash left something behind")
 }

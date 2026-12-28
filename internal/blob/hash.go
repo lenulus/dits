@@ -3,9 +3,11 @@ package blob
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 )
 
 // HashPrefix is the prefix for content hashes.
@@ -44,10 +46,11 @@ func ComputeFileHash(path string) (string, int64, error) {
 	return hash, info.Size(), nil
 }
 
-// StripPrefix removes the "sha256:" prefix from a hash string.
-func StripPrefix(hash string) string {
-	if len(hash) > len(HashPrefix) && hash[:len(HashPrefix)] == HashPrefix {
-		return hash[len(HashPrefix):]
-	}
-	return hash
-}
+// ErrInvalidHash means that a string is not the hash of any blob.
+var ErrInvalidHash = errors.New("not a content hash: want sha256: and 64 lowercase hex digits")
+
+var hashPattern = regexp.MustCompile(`\A` + HashPrefix + `[0-9a-f]{64}\z`)
+
+// ValidHash reports whether a string looks like what ComputeHash returns. Any
+// other must not become part of a file's path.
+func ValidHash(hash string) bool { return hashPattern.MatchString(hash) }
