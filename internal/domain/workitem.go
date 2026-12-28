@@ -118,7 +118,7 @@ type ExecutionAttempt struct {
 	Status         string // running, completed, failed, abandoned
 	Summary        string // what a completed attempt did, or why it failed
 	LastCheckpoint *EventID
-	Authoritative  bool // true if this attempt belongs to the winning lease lineage
+	Authoritative  bool // false if a concurrent lease beat the one it was started under
 }
 
 // Checkpoint records progress within an execution attempt.

@@ -112,7 +112,7 @@ Concurrent edits (same parent, different events) resolve automatically:
 - **Artifacts, relations**: Add/remove by unique ID, no conflicts possible
 - **Flags** (blocked): Latest event wins
 - **Lease lineage** (lease_holder): Authoritative lineage selection — concurrent leases resolved by causal tiebreak; losing lease superseded
-- **Attempt authority**: Attempts inherit lineage from active lease; non-authoritative attempts preserved but don't drive live state; attempt numbers derived during materialization
+- **Attempt authority**: An attempt belongs to the lease it was started under, and is non-authoritative only if a concurrent lease beat that one; non-authoritative attempts preserved but don't drive live state; attempt numbers derived during materialization
 - **Outcome selection** (retained_outcome_ref): Last `outcome_retained` wins; `outcome_discarded` clears if it matches the current retained ref
 
 ## Coordination Layer

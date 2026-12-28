@@ -95,7 +95,8 @@ func (s *Store) migrate() error {
 //	5: attempt summaries
 //	6: dag_heads without events that others follow
 //	7: times that sort as text
-const derivedStateVersion = 7
+//	8: attempts that keep their number when someone else leases the item
+const derivedStateVersion = 8
 
 // timeText is how times are stored. All have the same length, so that SQL can
 // compare and sort them; RFC3339Nano leaves out trailing zeros, which makes

@@ -48,7 +48,7 @@ func Reduce(events []Event) (*WorkItem, error) {
 	}
 
 	// Post-reduction: compute operational lineage and attempt authority.
-	resolveOperationalLineage(wi)
+	resolveOperationalLineage(wi, events)
 
 	wi.HeadEvents = Heads(events)
 	wi.EventCount = len(events)
@@ -710,52 +710,97 @@ func acceptCompletion(wi *WorkItem, subjectKind, subjectRef string) {
 	}
 }
 
-// resolveOperationalLineage computes which execution attempts belong to the
-// winning lease lineage and marks them as authoritative. Attempts started by
-// the current lease holder are authoritative. All others are orphaned
-// (preserved in history but do not drive live operational state).
+// resolveOperationalLineage decides which attempts count. An attempt belongs to
+// the lease it was started under, and it counts unless a concurrent lease beat
+// that one, which happens when two actors lease an item without a server. A
+// later lease, taken by someone who knew of the earlier one, does not change
+// what was done under the earlier one. Attempts that don't count stay in the
+// history with number 0.
 //
-// This also recomputes CurrentAttempt to only reference authoritative attempts,
-// and derives attempt numbers from authoritative ordering.
-func resolveOperationalLineage(wi *WorkItem) {
+// It also numbers the attempts that count, and sets CurrentAttempt to the latest
+// one that is running, if a lease is held only among its holder's.
+func resolveOperationalLineage(wi *WorkItem, events []Event) {
 	if len(wi.Attempts) == 0 {
 		return
 	}
-
-	// If there's no lease holder (released or never leased), all attempts
-	// that existed before lease release are authoritative.
-	// If there is a lease holder, only attempts by that actor are authoritative.
-	var authNumber uint32
-	var latestAuthRunning *AttemptID
-
+	beaten := beatenAttempts(events)
+	wi.CurrentAttempt = nil
+	var number uint32
 	for i := range wi.Attempts {
 		a := &wi.Attempts[i]
-
-		if wi.LeaseHolder == nil {
-			// No active lease — all attempts are authoritative.
-			a.Authoritative = true
-		} else {
-			// Active lease — only attempts by the lease holder are authoritative.
-			a.Authoritative = (a.ActorID == *wi.LeaseHolder)
+		a.Authoritative = !beaten[i]
+		a.Number = 0
+		if !a.Authoritative {
+			continue
 		}
+		number++
+		a.Number = number
+		if a.Status == "running" && (wi.LeaseHolder == nil || a.ActorID == *wi.LeaseHolder) {
+			id := a.AttemptID
+			wi.CurrentAttempt = &id
+		}
+	}
+}
 
-		if a.Authoritative {
-			authNumber++
-			a.Number = authNumber
+// beatenAttempts returns the attempts, counted from 0 in the order of events,
+// that were started under a lease that a concurrent one beat. The later lease in
+// that order wins, as it does for LeaseHolder.
+func beatenAttempts(events []Event) map[int]bool {
+	var leases []int // indexes of events
+	for i, e := range events {
+		if e.Type == EventWorkLeased {
+			leases = append(leases, i)
+		}
+	}
+	if len(leases) < 2 {
+		return nil
+	}
 
-			if a.Status == "running" {
-				id := a.AttemptID
-				latestAuthRunning = &id
+	// known[id] holds which leases an event follows, itself included.
+	known := make(map[EventID][]bool, len(events))
+	next := 0
+	var startedUnder []int // for each attempt, an index into leases or -1
+	for i, e := range events {
+		k := make([]bool, len(leases))
+		for _, parent := range e.ParentEventIDs {
+			for l, yes := range known[parent] {
+				k[l] = k[l] || yes
 			}
-		} else {
-			// Non-authoritative attempts keep their original number for display
-			// but do not affect operational state.
-			a.Number = 0
+		}
+		if next < len(leases) && leases[next] == i {
+			k[next] = true
+			next++
+		}
+		known[e.ID] = k
+		if e.Type == EventWorkExecutionStarted {
+			under := -1
+			for l, yes := range k {
+				if yes && events[leases[l]].ActorID == e.ActorID {
+					under = l
+				}
+			}
+			startedUnder = append(startedUnder, under)
 		}
 	}
 
-	// CurrentAttempt only points to the latest authoritative running attempt.
-	wi.CurrentAttempt = latestAuthRunning
+	// From the last lease back, each one stands if those that stand followed it.
+	stands := make([]bool, len(leases))
+	for l := len(leases) - 1; l >= 0; l-- {
+		stands[l] = true
+		for later := l + 1; later < len(leases); later++ {
+			if stands[later] && !known[events[leases[later]].ID][l] {
+				stands[l] = false
+				break
+			}
+		}
+	}
+	beaten := map[int]bool{}
+	for attempt, l := range startedUnder {
+		if l >= 0 && !stands[l] {
+			beaten[attempt] = true
+		}
+	}
+	return beaten
 }
 
 // --- Helpers ---

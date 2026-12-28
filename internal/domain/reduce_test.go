@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -1073,6 +1074,78 @@ func TestReduce_ReleaseOfSupersededLeaseIgnored(t *testing.T) {
 			assert.Equal(t, ActorID("b"), *wi.LeaseHolder)
 			assert.Equal(t, LeaseID("lea_b"), *wi.LeaseID)
 			assert.False(t, IsReady(wi, openStatuses))
+		})
+	}
+}
+
+// TestReduce_AttemptsKeepTheirLease uses events written as "id<parents actor kind",
+// one minute apart.
+func TestReduce_AttemptsKeepTheirLease(t *testing.T) {
+	type want struct {
+		number  uint32
+		current bool
+	}
+	for _, tc := range []struct {
+		name   string
+		events string
+		want   map[string]want
+	}{
+		{"a later lease keeps a finished attempt",
+			"l1<c a lease; s1<l1 a start; d1<s1 a done; r1<d1 a release; l2<r1 b lease",
+			map[string]want{"s1": {1, false}}},
+		{"and is followed by the next number",
+			"l1<c a lease; s1<l1 a start; d1<s1 a done; r1<d1 a release; l2<r1 b lease; s2<l2 b start",
+			map[string]want{"s1": {1, false}, "s2": {2, true}}},
+		{"taking over after a lease ran out leaves the old attempt running, but not current",
+			"l1<c a lease; s1<l1 a start; l2<s1 b lease",
+			map[string]want{"s1": {1, false}}},
+		{"the losing branch stays beaten after both are released",
+			"l1<c a lease; l2<c b lease; s1<l1 a start; s2<l2 b start; r1<s1 a release; r2<s2 b release",
+			map[string]want{"s1": {0, false}, "s2": {1, true}}},
+		{"also when someone leases the merged history",
+			"l1<c a lease; l2<c b lease; s1<l1 a start; s2<l2 b start; r1<s1 a release; r2<s2 b release; l3<r1,r2 a lease; s3<l3 a start",
+			map[string]want{"s1": {0, false}, "s2": {1, false}, "s3": {2, true}}},
+		{"a branch that leads to the last lease stands as a whole",
+			"l1<c a lease; s1<l1 a start; r1<s1 a release; l2<c b lease; s2<l2 b start; l3<r1 d lease; s3<l3 d start",
+			map[string]want{"s1": {1, false}, "s2": {0, false}, "s3": {2, true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			events := []Event{{ID: "c", WorkItemID: "wrk_1", Type: EventWorkCreated, ActorID: "a", Timestamp: t0,
+				Payload: MustMarshalPayload(WorkCreatedPayload{Title: "x", Kind: "task"})}}
+			for i, line := range strings.Split(tc.events, "; ") {
+				f := strings.Fields(line)
+				id, parents, _ := strings.Cut(f[0], "<")
+				e := Event{ID: EventID(id), WorkItemID: "wrk_1", ActorID: ActorID(f[1]), Timestamp: t0.Add(time.Duration(i+1) * time.Minute)}
+				for _, p := range strings.Split(parents, ",") {
+					e.ParentEventIDs = append(e.ParentEventIDs, EventID(p))
+				}
+				switch f[2] {
+				case "lease":
+					e.Type, e.Payload = EventWorkLeased, MustMarshalPayload(LeasedPayload{LeaseID: LeaseID(id), Generation: 1})
+				case "release":
+					e.Type, e.Payload = EventWorkLeaseReleased, MustMarshalPayload(LeaseReleasedPayload{LeaseID: LeaseID("l" + id[1:])})
+				case "start":
+					e.Type, e.Payload = EventWorkExecutionStarted, MustMarshalPayload(ExecutionStartedPayload{AttemptID: AttemptID(id)})
+				case "done":
+					e.Type, e.Payload = EventWorkExecutionCompleted, MustMarshalPayload(ExecutionCompletedPayload{AttemptID: AttemptID("s" + id[1:])})
+				}
+				events = append(events, e)
+			}
+			wi, err := Reduce(CausalOrder(events))
+			require.NoError(t, err)
+			got := map[string]want{}
+			for _, a := range wi.Attempts {
+				assert.Equal(t, a.Number > 0, a.Authoritative)
+				got[string(a.AttemptID)] = want{a.Number, wi.CurrentAttempt != nil && *wi.CurrentAttempt == a.AttemptID}
+			}
+			assert.Equal(t, tc.want, got)
+
+			// Whoever holds the lease can start, whatever others left running.
+			if wi.LeaseHolder != nil && wi.CurrentAttempt == nil {
+				require.NoError(t, ValidateProtocol(Event{Type: EventWorkExecutionStarted, ActorID: *wi.LeaseHolder,
+					Payload: MustMarshalPayload(ExecutionStartedPayload{AttemptID: "new"})}, wi))
+			}
 		})
 	}
 }

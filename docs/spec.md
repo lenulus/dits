@@ -275,7 +275,7 @@ All clients that have the same set of events will compute the same order and thu
 | By-ID (artifacts, relations) | Add/remove by unique ID |
 | Flag (blocked) | Latest event wins |
 | Lease lineage (lease_holder, lease_expires_at) | Authoritative lineage selection — concurrent leases resolved by causal tiebreak; losing lease superseded |
-| Attempt authority (current_attempt, attempts) | Attempts inherit lineage from active lease; non-authoritative attempts preserved but don't drive live state |
+| Attempt authority (current_attempt, attempts) | An attempt belongs to the lease it was started under, and is non-authoritative only if a concurrent lease beat that one; non-authoritative attempts preserved but don't drive live state |
 | Attempt numbering | Derived from authoritative execution-start ordering during materialization, not from client payloads |
 
 ---
@@ -340,7 +340,7 @@ Operational state (lease, attempt, blocked) is independent of workflow status. A
 
 ### 6.5 Operational Lineage
 
-When concurrent lease lineages exist (e.g., two offline agents both lease the same work item), the reducer deterministically selects one as authoritative via causal ordering tiebreaks. Events on losing lineages are preserved in history but marked as non-authoritative. Attempt numbers are derived from authoritative execution-start events during materialization, not trusted from client payloads.
+When concurrent lease lineages exist (e.g., two offline agents both lease the same work item), the reducer deterministically selects one as authoritative via causal ordering tiebreaks. Events on losing lineages are preserved in history but marked as non-authoritative, also after the leases end. A lease taken later, by someone who knew of the earlier one, changes nothing about attempts under the earlier one. Attempt numbers are derived from authoritative execution-start events during materialization, not trusted from client payloads.
 
 ### 6.6 Eval vs Review
 
