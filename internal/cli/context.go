@@ -62,7 +62,7 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 	case wi.Blocked:
 		return "blocked: " + wi.BlockedReason
 	case wi.CompletedAttempt != nil:
-		return "completed; close it if the result is accepted"
+		return "completed, not closed"
 	case wi.FailedAttempt != nil:
 		return "failed; reopen it to try again"
 	case len(waiting) > 0:
@@ -73,7 +73,10 @@ func stateNote(q *domain.Queue, wi *domain.WorkItem, me domain.ActorID) string {
 		return "waits for " + strings.Join(ids, ", ")
 	}
 	if n := len(q.HoldsUp(wi.ID)); n > 0 {
-		return fmt.Sprintf("holds up %d", n)
+		if n == 1 {
+			return "1 other item waits for this"
+		}
+		return fmt.Sprintf("%d other items wait for this", n)
 	}
 	return ""
 }

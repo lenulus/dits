@@ -32,7 +32,8 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s (lease %s, expires %s)\n", workItemDisplayID(wi), res.LeaseID, res.LeaseExpiresAt.Format(time.RFC3339))
+		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s until %s, %s from now (a checkpoint renews it)\nNext: dits work start %s\n",
+			workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339), time.Until(res.LeaseExpiresAt).Round(time.Second), workItemDisplayID(wi))
 	},
 }
 
@@ -114,7 +115,7 @@ var workStartCmd = &cobra.Command{
 var workCompleteCmd = &cobra.Command{
 	Use:        "complete <id>",
 	Short:      "End your attempt as done; the item then awaits review or closing",
-	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed: close it if the result needs no one else's approval. This also releases your lease.",
+	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed. Close it yourself once you have checked the result, unless the project requires approvals for its kind; the output says which. This also releases your lease.",
 	SuggestFor: []string{"done", "finish"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -133,10 +134,15 @@ var workCompleteCmd = &cobra.Command{
 		if wi.CurrentAttempt != nil {
 			attemptID = string(*wi.CurrentAttempt)
 		}
-		if _, err := w.Complete(ctx, wi.ID, summary); err != nil {
+		updated, err := w.Complete(ctx, wi.ID, summary)
+		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s and released the lease\nThe item is still open. Once the result is accepted: dits work close %s\n", attemptID, workItemDisplayID(wi), workItemDisplayID(wi))
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return err
+		}
+		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s and released the lease\nThe item is still open: %s\n", attemptID, workItemDisplayID(wi), closingAdvice(q, updated))
 	},
 }
 
@@ -199,7 +205,7 @@ var workCheckpointCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		text := fmt.Sprintf("Checkpoint %s%s on %s\n", percent(progress), summary, workItemDisplayID(wi))
+		text := fmt.Sprintf("Checkpoint on %s: %s%s\n", workItemDisplayID(wi), percent(progress), summary)
 		if updated.LeaseExpiresAt != nil {
 			text += fmt.Sprintf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
 		}

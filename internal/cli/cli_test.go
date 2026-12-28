@@ -85,6 +85,8 @@ func TestUnknownCommandsFail(t *testing.T) {
 		{[]string{"meta", "label", "nonsense"}, `unknown command "nonsense" for "dits meta label"`},
 		{[]string{"work", "nonsense", "--help"}, `unknown command "nonsense" for "dits work"`},
 		{[]string{"nonsense"}, `unknown command "nonsense"`},
+		{[]string{"ready"}, "did you mean dits work ready?"},
+		{[]string{"claim", "ACME-1"}, "did you mean dits work lease?"},
 		{[]string{"work", "--nonsense"}, "unknown flag"},
 	} {
 		if got := p.fails(tc.args...); !strings.Contains(got, tc.want) {
@@ -388,4 +390,28 @@ func TestAttemptsTellTheNextWorkerWhatHappened(t *testing.T) {
 		t.Errorf("complete kept the lease:\n%s", show)
 	}
 	p.ok("work", "lease-release", "ACME-1") // harmless
+}
+
+func TestCompletedWorkSaysHowItIsClosed(t *testing.T) {
+	p := newProject(t)
+	p.ok("meta", "review-policy", "set", "issue", "1")
+	for i, kind := range []string{"task", "issue"} {
+		id := []string{"ACME-1", "ACME-2"}[i]
+		p.ok("work", "create", "T", "-k", kind)
+		p.ok("work", "lease", id)
+		p.ok("work", "start", id)
+		out := p.ok("work", "complete", id, "done")
+		want := []string{"close it: dits work close ACME-1 (no approval needed)", "needs 1 more approval(s) by others"}[i]
+		if !strings.Contains(out, want) || !strings.Contains(p.ok("work", "inbox"), want) {
+			t.Errorf("%s: want %q in %s and in the inbox", kind, want, out)
+		}
+	}
+	p.ok("work", "close", "ACME-1")
+	p.fails("work", "close", "ACME-2")
+	if out := p.ok("work", "inbox"); strings.Contains(out, "ACME-1") {
+		t.Errorf("inbox still has a closed item: %s", out)
+	}
+	if out := p.fails("sync"); !strings.Contains(out, "only on this machine") {
+		t.Errorf("sync: %s", out)
+	}
 }

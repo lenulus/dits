@@ -85,7 +85,7 @@ Lists the items you can pick up now, in the order to do them: highest priority f
 dits work inbox
 ```
 
-Lists what is waiting on you: handoffs to you, plans and reviews that others want answered, and unfinished items you have leased or are assigned.
+Lists what is waiting on you: handoffs to you, plans and reviews that others want answered, results of items you created or completed that are not closed yet, and unfinished items you have leased or are assigned.
 
 ### dits work priority
 

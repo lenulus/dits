@@ -11,7 +11,8 @@ import (
 var workInboxCmd = &cobra.Command{
 	Use:   "inbox",
 	Short: "List what is waiting on you: handoffs, plans, reviews and your own items",
-	Long: "List what is waiting on you: handoffs to you, plans and reviews that others want answered, and unfinished items you " +
+	Long: "List what is waiting on you: handoffs to you, plans and reviews that others want answered, " +
+		"results of items you created or completed, and unfinished items you " +
 		"have leased or are assigned. Run dits sync first to get what others sent.",
 	SuggestFor: []string{"mine", "pending", "waiting", "todo"},
 	Args:       cobra.NoArgs,
@@ -46,13 +47,13 @@ var workInboxCmd = &cobra.Command{
 			if i > 0 {
 				fmt.Println()
 			}
-			printAsk(a, w.ActorID())
+			printAsk(q, a, w.ActorID())
 		}
 		return nil
 	},
 }
 
-func printAsk(a domain.Ask, me domain.ActorID) {
+func printAsk(q *domain.Queue, a domain.Ask, me domain.ActorID) {
 	id := workItemDisplayID(a.Item)
 	fmt.Printf("%s %s\n", id, a.Item.Title)
 	if a.From != "" {
@@ -68,6 +69,8 @@ func printAsk(a domain.Ask, me domain.ActorID) {
 		fmt.Printf("  Answer: dits work plan-accept %s, or plan-reject %s --reason \"...\"\n", id, id)
 	case "review":
 		fmt.Printf("  Answer: dits work review-complete %s --verdict approve|request_changes|reject --comment \"...\"\n", id)
+	case "result":
+		fmt.Printf("  Answer: %s\n", closingAdvice(q, a.Item))
 	case "lease":
 		fmt.Printf("  You hold the lease until %s\n", a.Item.LeaseExpiresAt.Format("2006-01-02 15:04:05"))
 	case "assignment":
@@ -77,4 +80,14 @@ func printAsk(a domain.Ask, me domain.ActorID) {
 
 func init() {
 	workCmd.AddCommand(workInboxCmd)
+}
+
+// closingAdvice says how a completed item gets closed under the project's
+// rules, so that nobody waits for an approval that is not needed.
+func closingAdvice(q *domain.Queue, wi *domain.WorkItem) string {
+	id := workItemDisplayID(wi)
+	if n := q.ApprovalsNeeded(wi); n > 0 {
+		return fmt.Sprintf("needs %d more approval(s) by others before it can be closed: dits work review %s \"what to check\"", n, id)
+	}
+	return fmt.Sprintf("if the result is right, close it: dits work close %s (no approval needed). If not: dits work reopen %s", id, id)
 }
