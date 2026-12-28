@@ -72,15 +72,7 @@ func redactedArgs(args map[string]any) map[string]any {
 // The configured logger is attached so workops emits its own structured
 // lines (event-appended, sync warnings, etc.) under the same sink.
 func openOps(cfg Config) (*workops.WorkOps, error) {
-	var (
-		w   *workops.WorkOps
-		err error
-	)
-	if cfg.ProjectRoot != "" {
-		w, err = workops.OpenAt(cfg.ProjectRoot)
-	} else {
-		w, err = workops.Open()
-	}
+	w, err := workops.Open(workops.Options{Dir: cfg.ProjectRoot, Agent: cfg.Agent})
 	if err != nil {
 		return nil, err
 	}

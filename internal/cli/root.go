@@ -21,13 +21,14 @@ var cliLogger *slog.Logger = logging.Discard()
 var (
 	flagLogLevel  string
 	flagLogFormat string
+	flagAgent     string
 )
 
 // loadProject discovers and opens the project from cwd. Thin delegate to
 // workops.Open so non-work CLI commands share the same discovery path as
 // the work CLI and the MCP server.
 func loadProject() (*project.Project, error) {
-	w, err := workops.Open()
+	w, err := workops.Open(workops.Options{Agent: flagAgent})
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +108,8 @@ func Execute() {
 func init() {
 	rootCmd.PersistentFlags().StringVar(&flagLogLevel, "log-level", "warn", "log level: error, warn, info, debug, trace")
 	rootCmd.PersistentFlags().StringVar(&flagLogFormat, "log-format", "text", "log format: text or json")
+
+	rootCmd.PersistentFlags().StringVar(&flagAgent, "as", "", "agent name to act as, where several agents share this folder (default: $DITS_AGENT)")
 
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(workCmd)

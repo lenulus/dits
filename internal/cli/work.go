@@ -32,7 +32,7 @@ To work on an item:
 // --- Helpers ---
 
 func openWorkOps() (*workops.WorkOps, error) {
-	w, err := workops.Open()
+	w, err := workops.Open(workops.Options{Agent: flagAgent})
 	if err != nil {
 		return nil, err
 	}

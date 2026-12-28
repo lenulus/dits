@@ -27,7 +27,11 @@ type Config struct {
 // SaveConfig writes the config back to disk.
 func (p *Project) SaveConfig() error {
 	ditsPath := filepath.Join(p.Root, DitsDir)
-	data, err := json.MarshalIndent(p.Config, "", "  ")
+	cfg := p.Config
+	if p.Main != nil { // an agent may be acting; see UseAgent
+		cfg.ActorID = p.Main.ActorID
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -37,7 +41,9 @@ func (p *Project) SaveConfig() error {
 type Project struct {
 	Root     string
 	Config   Config
-	Identity *crypto.Identity
+	Identity *crypto.Identity // who acts: Main, or an agent chosen with UseAgent
+	Main     *crypto.Identity // who the project belongs to; nil in old projects
+	Agent    string           // the name given to UseAgent
 	DB       store.DB
 	Blobs    blob.Store
 }
@@ -56,6 +62,10 @@ func Init(root, projectKey string) (*Project, error) {
 	ditsPath := filepath.Join(root, DitsDir)
 	if err := os.MkdirAll(ditsPath, 0o755); err != nil {
 		return nil, fmt.Errorf("creating .dits directory: %w", err)
+	}
+
+	if err := ignoreInGit(ditsPath); err != nil {
+		return nil, err
 	}
 
 	// Generate identity.
@@ -99,7 +109,7 @@ func Init(root, projectKey string) (*Project, error) {
 		return nil, err
 	}
 
-	return &Project{Root: root, Config: cfg, Identity: identity, DB: db, Blobs: blobs}, nil
+	return &Project{Root: root, Config: cfg, Identity: identity, Main: identity, DB: db, Blobs: blobs}, nil
 }
 
 // Load opens an existing DITS project from the given directory.
@@ -133,24 +143,5 @@ func Load(root string) (*Project, error) {
 		return nil, err
 	}
 
-	return &Project{Root: root, Config: cfg, Identity: identity, DB: db, Blobs: blobs}, nil
-}
-
-// FindRoot walks up from the current directory to find a .dits directory.
-func FindRoot() (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-
-	for {
-		if _, err := os.Stat(filepath.Join(dir, DitsDir, "config.json")); err == nil {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("not a DITS project (no .dits directory here or above); run 'dits init --project <KEY>' to create one")
-		}
-		dir = parent
-	}
+	return &Project{Root: root, Config: cfg, Identity: identity, Main: identity, DB: db, Blobs: blobs}, nil
 }

@@ -158,3 +158,20 @@ func TestSync_Names(t *testing.T) {
 	require.NoError(t, dsync.NewEngine(bobDB).ApplySync(ctx, &dsync.SyncResponse{Names: []domain.ActorName{forged}}, "server"))
 	assert.Equal(t, both, exchange(bobDB))
 }
+
+// A machine presents one key when it syncs, but may hold several agents' work.
+func TestSync_NamesRegisterKeys(t *testing.T) {
+	ctx := context.Background()
+	owner, agent := newIdentity(t), newIdentity(t)
+	name, err := agent.SignName("w1", time.Now())
+	require.NoError(t, err)
+	engine := dsync.NewEngine(setupDB(t, "server"))
+	engine.SetSignatureMode(dsync.SignatureModeReject)
+
+	req := push(owner.ActorID, owner.PublicKey, signedEvent(t, agent.ActorID, agent))
+	_, err = engine.HandleSync(ctx, req)
+	require.ErrorContains(t, err, "no public key registered")
+	req.Names = []domain.ActorName{name}
+	_, err = engine.HandleSync(ctx, req)
+	require.NoError(t, err)
+}

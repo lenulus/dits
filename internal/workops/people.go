@@ -56,3 +56,23 @@ func (w *WorkOps) SetName(ctx context.Context, name string) error {
 	}
 	return w.Proj.DB.SaveActorName(ctx, signed)
 }
+
+// useAgent acts as one of several agents that share the project. The first time,
+// it also takes the agent's name, with a number if someone else has it already.
+func (w *WorkOps) useAgent(ctx context.Context, agent string) error {
+	if err := w.Proj.UseAgent(ctx, agent); err != nil {
+		return err
+	}
+	_, err := locked(w, ctx, func(ctx context.Context) (struct{}, error) {
+		p, err := w.People(ctx)
+		if err != nil || p.NameOf(p.Me) != "" {
+			return struct{}{}, err
+		}
+		name := agent
+		for i := 2; len(p.Called(name)) > 0; i++ {
+			name = fmt.Sprintf("%.36s-%d", agent, i)
+		}
+		return struct{}{}, w.SetName(ctx, name)
+	})
+	return err
+}

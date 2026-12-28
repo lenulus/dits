@@ -549,3 +549,30 @@ func TestParallelUse(t *testing.T) {
 		t.Errorf("%d agents got the same lease", n)
 	}
 }
+
+func TestAgentsInOneFolder(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "T")
+	p.ok("--as", "w1", "work", "lease", "ACME-1")
+	p.ok("--as", "w1", "work", "start", "ACME-1")
+	for _, args := range [][]string{
+		{"--as", "w2", "work", "lease", "ACME-1"}, {"--as", "w2", "work", "complete", "ACME-1", "x"}, {"work", "complete", "ACME-1", "x"},
+	} {
+		p.fails(args...)
+	}
+	if out := p.ok("--as", "w2", "work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
+		t.Errorf("w2's inbox: %s", out)
+	}
+	if out := p.ok("--as", "w2", "work", "list"); !strings.Contains(out, "in progress by w1") {
+		t.Errorf("list: %s", out)
+	}
+	if out := p.fails("--as", "w1", "work", "lease", "ACME-1"); !strings.Contains(out, "you already hold") {
+		t.Errorf("lease twice: %s", out)
+	}
+	p.ok("--as", "w1", "work", "complete", "ACME-1", "x")
+	// Someone else called w1 joined: the agent keeps its identity.
+	p.ok("identity", "name", "w3")
+	if got := p.json("--as", "w3", "identity", "show")["name"]; got != "w3-2" {
+		t.Errorf("agent with a taken name: %v", got)
+	}
+}

@@ -123,7 +123,7 @@ func TestFindRoot(t *testing.T) {
 	defer os.Chdir(orig)
 	os.Chdir(sub)
 
-	found, err := project.FindRoot()
+	found, _, err := project.Locate(".")
 	require.NoError(t, err)
 	// Resolve symlinks for macOS /var -> /private/var.
 	expectedRoot, _ := filepath.EvalSymlinks(root)

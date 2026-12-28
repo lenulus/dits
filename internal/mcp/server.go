@@ -25,6 +25,10 @@ type Config struct {
 	// If empty, each handler will fall back to cwd-based discovery.
 	ProjectRoot string
 
+	// Agent is the agent to act as, where several share the project. If empty,
+	// $DITS_AGENT or the git worktree decides, else the project's owner acts.
+	Agent string
+
 	// Logger receives structured operational logs (one INFO line per tool
 	// call by default; DEBUG/TRACE for redacted/full request payloads).
 	// Defaults to a no-op logger when nil.

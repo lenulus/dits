@@ -55,6 +55,9 @@ func (e *Engine) HandleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	if err := e.saveNames(ctx, req.Names); err != nil {
 		return nil, err
 	}
+	if err := e.registerNamed(ctx, req); err != nil {
+		return nil, err
+	}
 
 	// 0b. Verify signatures on pushed events.
 	if len(req.Events) > 0 && e.signatureMode != SignatureModeIgnore {
@@ -387,6 +390,24 @@ func (e *Engine) saveNames(ctx context.Context, names []domain.ActorName) error 
 		}
 		if err := e.db.SaveActorName(ctx, n); err != nil {
 			return fmt.Errorf("saving a name: %w", err)
+		}
+	}
+	return nil
+}
+
+// registerNamed records the keys of actors with a name. A project can hold the
+// work of several agents, but presents only its owner's key when it syncs.
+func (e *Engine) registerNamed(ctx context.Context, req SyncRequest) error {
+	for _, n := range req.Names {
+		registered, err := e.db.GetActorPublicKey(ctx, n.ActorID)
+		if err != nil {
+			return err
+		}
+		if registered == n.PublicKey || crypto.VerifyName(n) != nil {
+			continue
+		}
+		if err := e.registerActor(ctx, SyncRequest{ActorID: n.ActorID, PublicKey: n.PublicKey, NodeID: req.NodeID}); err != nil {
+			e.logger.Warn("failed to register actor", "actor_id", n.ActorID, "error", err)
 		}
 	}
 	return nil

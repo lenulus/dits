@@ -57,9 +57,9 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 	if err != nil {
 		return nil, fmt.Errorf("building sync request: %w", err)
 	}
-	if proj.Identity != nil {
-		req.ActorID = proj.Identity.ActorID
-		req.PublicKey = proj.Identity.PublicKey
+	if proj.Main != nil {
+		req.ActorID = proj.Main.ActorID
+		req.PublicKey = proj.Main.PublicKey
 	}
 
 	token, err := proj.RemoteToken(serverURL)

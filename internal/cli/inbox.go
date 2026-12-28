@@ -94,6 +94,7 @@ func printAsk(q *domain.Queue, a domain.Ask, who *domain.People) {
 		fmt.Printf("  %s\n  Carry on: dits work lease %s, then checkpoint or complete it\n", text, id)
 	case "lease":
 		fmt.Printf("  You hold the lease until %s\n", a.Item.LeaseExpiresAt.Format("2006-01-02 15:04:05"))
+		fmt.Println("  Not you? Another agent in this folder is on it. Tell yourselves apart with: dits --as <name>")
 	case "assignment":
 		fmt.Println("  Assigned to you")
 	}

@@ -51,7 +51,8 @@ func NewPeople(me ActorID, names []ActorName) *People {
 	return &People{Me: me, Names: names}
 }
 
-func (p *People) called(name string) []ActorName {
+// Called returns the actors who chose a name.
+func (p *People) Called(name string) []ActorName {
 	var out []ActorName
 	for _, n := range p.Names {
 		if strings.EqualFold(n.Name, name) {
@@ -81,7 +82,7 @@ func (p *People) Show(id ActorID) string {
 	switch {
 	case name == "":
 		return string(id)
-	case len(p.called(name)) > 1:
+	case len(p.Called(name)) > 1:
 		return fmt.Sprintf("%s (%s)", name, id)
 	}
 	return name
@@ -97,7 +98,7 @@ func (p *People) Find(ref string) (ActorID, error) {
 	case strings.HasPrefix(ref, "actor_"):
 		return ActorID(ref), nil
 	}
-	found := p.called(ref)
+	found := p.Called(ref)
 	if len(found) == 1 {
 		return found[0].ActorID, nil
 	}

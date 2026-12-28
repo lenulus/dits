@@ -11,6 +11,7 @@
 package workops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,21 +54,39 @@ func (w *WorkOps) SetLogger(l *slog.Logger) {
 	}
 }
 
-// Open locates the project from cwd (same discovery rules as the CLI) and
-// opens it. Callers must defer w.Close().
-func Open() (*WorkOps, error) {
-	root, err := project.FindRoot()
-	if err != nil {
-		return nil, err
-	}
-	p, err := project.Load(root)
-	if err != nil {
-		return nil, err
-	}
-	return &WorkOps{Proj: p}, nil
+// Options say which project to open, and who acts.
+type Options struct {
+	Dir   string // where to look for the project; default: the current directory
+	Agent string // default: $DITS_AGENT, else the git worktree, else the project's owner
 }
 
-// OpenAt opens the project rooted at the given .dits parent directory.
+// Open finds the project and opens it. Callers must defer w.Shutdown().
+func Open(o Options) (*WorkOps, error) {
+	ctx := context.Background()
+	root, worktree, err := project.Locate(cmp.Or(o.Dir, "."))
+	if err != nil {
+		return nil, err
+	}
+	if o.Dir != "" && worktree == "" {
+		// The project was given, but the agent may work in one of its worktrees.
+		if here, name, err := project.Locate("."); err == nil && here == root {
+			worktree = name
+		}
+	}
+	w, err := OpenAt(root)
+	if err != nil {
+		return nil, err
+	}
+	if agent := cmp.Or(o.Agent, os.Getenv(project.AgentEnv), worktree); agent != "" {
+		if err := w.useAgent(ctx, agent); err != nil {
+			w.Shutdown()
+			return nil, err
+		}
+	}
+	return w, nil
+}
+
+// OpenAt opens the project in exactly this directory, as its owner.
 func OpenAt(root string) (*WorkOps, error) {
 	p, err := project.Load(root)
 	if err != nil {
@@ -799,7 +818,7 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID) (*LeaseResult
 			return nil, fmt.Errorf("work item not found")
 		}
 		if wi.LeaseHolder != nil {
-			return nil, fmt.Errorf("work item is already leased by %s until %s", *wi.LeaseHolder, wi.LeaseExpiresAt.Format(time.RFC3339))
+			return nil, w.alreadyLeased(ctx, wi)
 		}
 		// Taking over from someone whose lease ran out ends their attempt; your own
 		// interrupted attempt stays, for you to carry on.
@@ -1255,4 +1274,16 @@ func (w *WorkOps) ReviewComplete(ctx context.Context, id domain.WorkItemID, revi
 	}
 	return w.simpleEvent(ctx, id, domain.EventWorkReviewCompleted,
 		domain.ReviewCompletedPayload{ReviewID: domain.ReviewID(ref), Verdict: verdict, Comment: comment}, false)
+}
+
+func (w *WorkOps) alreadyLeased(ctx context.Context, wi *domain.WorkItem) error {
+	until := wi.LeaseExpiresAt.Local().Format(time.RFC3339)
+	if *wi.LeaseHolder == w.ActorID() {
+		return fmt.Errorf("you already hold the lease, until %s. If that was another agent in this folder, leave the item to it, and act under a name of your own: --as <name>, or %s", until, project.AgentEnv)
+	}
+	holder := string(*wi.LeaseHolder)
+	if who, err := w.People(ctx); err == nil {
+		holder = who.Show(*wi.LeaseHolder)
+	}
+	return fmt.Errorf("already leased by %s until %s; choose another item", holder, until)
 }
