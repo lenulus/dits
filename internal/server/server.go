@@ -30,6 +30,7 @@ type Server struct {
 	blobs    blob.Store
 	engine   *dsync.Engine
 	router   chi.Router
+	pages    *web.Pages
 	logger   *slog.Logger
 	token    string     // required as a bearer token if set; see SetAuthToken
 	syncLock sync.Mutex // serializes sync handlers; SQLite permits one writer
@@ -72,7 +73,8 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 	})
 
 	// Pages for people
-	web.New(db, blobs, logger).Routes(r)
+	s.pages = web.New(db, blobs, logger)
+	s.pages.Routes(r)
 
 	s.router = r
 	return s
@@ -87,22 +89,33 @@ func (s *Server) SetSignatureMode(mode string) {
 func (s *Server) SetAdmins(ids []domain.ActorID) { s.engine.SetAdmins(ids) }
 
 // SetAuthToken makes every endpoint except health require "Authorization: Bearer
-// <token>". An empty token leaves the server open. Call it before serving.
+// <token>", and browsers sign in with it. An empty token leaves the server open.
+// Call it before serving.
 func (s *Server) SetAuthToken(token string) {
 	s.token = token
+	s.pages.SetToken(token)
+}
+
+func (s *Server) hasToken(r *http.Request) bool {
+	scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	// Comparing hashes takes the same time whatever the token's length.
+	got, want := sha256.Sum256([]byte(given)), sha256.Sum256([]byte(s.token))
+	return strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 func (s *Server) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.token != "" && r.URL.Path != "/api/v1/health" {
-			scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-			// Comparing hashes takes the same time whatever the token's length.
-			got, want := sha256.Sum256([]byte(given)), sha256.Sum256([]byte(s.token))
-			if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				s.jsonError(w, "missing or invalid access token", http.StatusUnauthorized)
-				return
-			}
+		page := !strings.HasPrefix(r.URL.Path, "/api/")
+		switch {
+		case s.token == "", r.URL.Path == "/api/v1/health", s.hasToken(r):
+		case page && (web.Open(r.URL.Path) || s.pages.Allowed(r)):
+		case page:
+			web.SendToSignIn(w, r)
+			return
+		default:
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			s.jsonError(w, "missing or invalid access token", http.StatusUnauthorized)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

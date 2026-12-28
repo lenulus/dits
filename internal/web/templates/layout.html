@@ -7,17 +7,18 @@
 <title>{{.Title}} · {{.Project}}</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<script src="/static/live.js" defer></script>
-<noscript><meta http-equiv="refresh" content="15"></noscript>
+{{if ne .Page "signin"}}<script src="/static/live.js" defer></script>
+<noscript><meta http-equiv="refresh" content="15"></noscript>{{end}}
 </head>
 <body>
 <header class="top">
   <a class="project" href="/">{{.Project}}</a>
-  <nav>
+  {{if ne .Page "signin"}}<nav>
     <a href="/"{{if eq .Page "overview"}} aria-current="page"{{end}}>Overview</a>
     <a href="/items"{{if eq .Page "items"}} aria-current="page"{{end}}>All items</a>
-  </nav>
+  </nav>{{end}}
   <p id="live" role="status" hidden></p>
+  {{if .SignedIn}}<form class="out" method="post" action="/signout"><button>Sign out</button></form>{{end}}
 </header>
 <main id="page">
 {{template "page" .Data}}

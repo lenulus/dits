@@ -597,3 +597,89 @@ func TestLimits(t *testing.T) {
 	assert.NotZero(t, h.WriteTimeout)
 	assert.NotZero(t, h.IdleTimeout)
 }
+
+func TestBrowserSignIn(t *testing.T) {
+	srv, db := setupServer(t)
+	srv.SetAuthToken("s3cret")
+	seedWorkItem(t, db, "w1", "Private plans", "task", "actor_1", time.Now())
+	do := func(method, path string, form url.Values, cookie *http.Cookie, header ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		if form != nil {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		if len(header) == 2 {
+			r.Header.Set(header[0], header[1])
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w
+	}
+
+	// Nothing about the project is shown before.
+	for path, to := range map[string]string{"/": "/signin", "/items?q=a": "/signin?next=%2Fitems%3Fq%3Da", "/work/w1": "/signin?next=%2Fwork%2Fw1", "/work/w1/files/x": "/signin?next=%2Fwork%2Fw1%2Ffiles%2Fx", "/other": "/signin?next=%2Fother"} {
+		w := do("GET", path, nil, nil)
+		assert.Equal(t, 303, w.Code, path)
+		assert.Equal(t, to, w.Header().Get("Location"))
+		assert.NotContains(t, w.Body.String(), "Private")
+	}
+	assert.Equal(t, 200, do("GET", "/static/style.css", nil, nil).Code)
+	w := do("GET", "/signin", nil, nil)
+	assert.Equal(t, 200, w.Code)
+	assert.NotContains(t, w.Body.String(), "TEST", "the project's key")
+
+	w = do("POST", "/signin", url.Values{"token": {"wrong"}}, nil)
+	assert.Equal(t, 401, w.Code)
+	assert.Contains(t, w.Body.String(), "not this server's token")
+	assert.Empty(t, w.Result().Cookies())
+
+	w = do("POST", "/signin", url.Values{"token": {" s3cret\n"}, "next": {"/work/w1"}}, nil)
+	assert.Equal(t, 303, w.Code)
+	assert.Equal(t, "/work/w1", w.Header().Get("Location"))
+	require.Len(t, w.Result().Cookies(), 1)
+	cookie := w.Result().Cookies()[0]
+	assert.True(t, cookie.HttpOnly)
+	assert.False(t, cookie.Secure, "over plain HTTP it would be lost")
+	assert.Equal(t, http.SameSiteLaxMode, cookie.SameSite)
+	assert.NotContains(t, cookie.Value, "s3cret")
+
+	assert.Contains(t, do("GET", "/work/w1", nil, cookie).Body.String(), "Private plans")
+	assert.Contains(t, do("GET", "/", nil, nil, "Authorization", "Bearer s3cret").Body.String(), "Private plans", "the token itself works too")
+
+	// The cookie is not good for the API, least of all for writing.
+	assert.Equal(t, 401, do("GET", "/api/v2/work", nil, cookie).Code)
+	assert.Equal(t, 401, do("POST", "/api/v1/sync", nil, cookie).Code)
+	assert.Equal(t, 401, do("PUT", "/api/v1/blobs/sha256:00", nil, cookie).Code)
+
+	w = do("POST", "/signin", url.Values{"token": {"s3cret"}}, nil, "X-Forwarded-Proto", "https")
+	assert.True(t, w.Result().Cookies()[0].Secure)
+	assert.Negative(t, do("POST", "/signout", nil, cookie).Result().Cookies()[0].MaxAge)
+
+	srv.SetAuthToken("other")
+	assert.Equal(t, 303, do("GET", "/", nil, cookie).Code, "a new token ends old sessions")
+}
+
+func TestSignInOnlyGoesOnToThisServer(t *testing.T) {
+	srv, _ := setupServer(t)
+	srv.SetAuthToken("s3cret")
+	for next, to := range map[string]string{
+		"/items?q=a": "/items?q=a", "": "/", "items": "/", "https://evil.example/": "/", "//evil.example": "/",
+		"/\\evil.example": "/", "\\\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "///evil.example": "/",
+	} {
+		r := httptest.NewRequest("POST", "/signin", strings.NewReader(url.Values{"token": {"s3cret"}, "next": {next}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		assert.Equal(t, to, w.Header().Get("Location"), next)
+	}
+}
+
+func TestPagesNeedNoSignInWithoutToken(t *testing.T) {
+	srv, _ := setupServer(t)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	assert.Equal(t, 200, w.Code)
+	assert.NotContains(t, w.Body.String(), "Sign out")
+}

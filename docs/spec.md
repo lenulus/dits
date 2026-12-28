@@ -555,7 +555,7 @@ Clients verify what they pull, with the keys the server sends along. A wrong sig
 
 ### 10.4 Server Access
 
-A server can be given one shared access token. All endpoints except health then require `Authorization: Bearer <token>`. The token controls who can reach the server; it doesn't identify actors, which is what signatures are for.
+A server can be given one shared access token. All endpoints except health then require `Authorization: Bearer <token>`. A browser signs in with the same token and gets a cookie that opens the server's pages, for reading only; the API endpoints don't accept it. The token controls who can reach the server; it doesn't identify actors, which is what signatures are for.
 
 ### 10.5 Actor Registry
 

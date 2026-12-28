@@ -116,9 +116,7 @@ func (p *Pages) find(w http.ResponseWriter, r *http.Request) (*project, *domain.
 			return pr, &items[i], true
 		}
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusNotFound)
-	p.render(w, r, "missing", pr, "Not found", id)
+	p.renderStatus(w, r, http.StatusNotFound, "missing", pr, "Not found", id)
 	return nil, nil, false
 }
 

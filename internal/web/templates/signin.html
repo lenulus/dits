@@ -1,0 +1,12 @@
+{{define "page"}}
+<h1>Sign in</h1>
+<p>This server needs its access token, the one that <code>dits remote set-token</code> takes. Whoever runs the server has it.</p>
+<form class="signin" method="post" action="/signin">
+  <input type="hidden" name="next" value="{{.Next}}">
+  <label for="token">Access token</label>
+  <input id="token" name="token" type="password" autocomplete="current-password" required autofocus{{if .Wrong}} aria-invalid="true" aria-describedby="wrong"{{end}}>
+  <button>Sign in</button>
+  {{if .Wrong}}<p id="wrong" class="wrong" role="alert">That is not this server's token. Check that all of it was copied.</p>{{end}}
+</form>
+<p class="fresh">This browser stays signed in for 90 days, or until the token changes.</p>
+{{end}}

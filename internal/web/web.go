@@ -31,10 +31,11 @@ type Pages struct {
 	db     store.DB
 	blobs  blob.Store
 	logger *slog.Logger
+	token  string // to sign in with; empty: anyone may read
 }
 
 func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Pages {
-	return &Pages{db, blobs, logger}
+	return &Pages{db: db, blobs: blobs, logger: logger}
 }
 
 // Routes adds the pages to a router.
@@ -46,6 +47,9 @@ func (p *Pages) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(safeHeaders)
 		r.Get("/", p.overview)
+		r.Get("/signin", p.signIn)
+		r.Post("/signin", p.signIn)
+		r.Post("/signout", p.signOut)
 		r.Get("/items", p.items)
 		r.Get("/work/{id}", p.item)
 		r.Get("/work/{id}/files/{file}", p.file)
@@ -61,14 +65,15 @@ func safeHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Cache-Control", "no-cache")
+		h.Set("Cache-Control", "private, no-cache")
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		next.ServeHTTP(w, r)
 	})
 }
 
 var templates = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for _, name := range []string{"overview", "items", "item", "missing"} {
+	for _, name := range []string{"overview", "items", "item", "missing", "signin"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(template.FuncMap{
 			"when": func(t time.Time) template.HTML { return "" }, // replaced for each page
 			"left": func(t time.Time) string { return "" },
@@ -116,15 +121,24 @@ func (pr *project) name(id domain.ActorID) string {
 // render sends a page. It is made first, so that a failure gives an error and
 // not half a page.
 func (p *Pages) render(w http.ResponseWriter, r *http.Request, name string, pr *project, title string, data any) {
+	p.renderStatus(w, r, http.StatusOK, name, pr, title, data)
+}
+
+func (p *Pages) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, pr *project, title string, data any) {
+	key := "DITS"
+	if pr.meta != nil {
+		key = pr.meta.ProjectKey
+	}
 	t, err := templates[name].Clone()
 	if err == nil {
 		var b bytes.Buffer
 		err = t.Funcs(template.FuncMap{
 			"when": func(at time.Time) template.HTML { return when(at, pr.now) },
 			"left": func(until time.Time) string { return span(until.Sub(pr.now)) },
-		}).Execute(&b, map[string]any{"Project": pr.meta.ProjectKey, "Title": title, "Page": name, "Data": data})
+		}).Execute(&b, map[string]any{"Project": key, "SignedIn": p.signedIn(r), "Title": title, "Page": name, "Data": data})
 		if err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(status)
 			w.Write(b.Bytes())
 			return
 		}
