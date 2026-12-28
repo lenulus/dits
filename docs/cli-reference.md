@@ -60,6 +60,14 @@ Aliases: `ls`
 | `--all` | `-a` | `false` | Include closed work items |
 | `--json` | | `false` | Output as JSON |
 
+### dits work ready
+
+```
+dits work ready [--kind <kind>] [--limit <n>]
+```
+
+Lists the items you can pick up now: open, not blocked or leased, and not already completed or failed for good.
+
 ### dits work show
 
 ```

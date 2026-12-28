@@ -97,6 +97,39 @@ var workListCmd = &cobra.Command{
 	},
 }
 
+var workReadyCmd = &cobra.Command{
+	Use:        "ready",
+	Short:      "List the items you can pick up now",
+	Long:       "List the items you can pick up now: open, not blocked or leased, and not already completed or failed for good.",
+	SuggestFor: []string{"next", "available", "todo"},
+	Args:       cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		kind, _ := cmd.Flags().GetString("kind")
+		limit, _ := cmd.Flags().GetInt("limit")
+		w, err := openWorkOps()
+		if err != nil {
+			return err
+		}
+		defer w.Shutdown()
+		ctx := context.Background()
+		meta, err := w.LoadMeta(ctx)
+		if err != nil {
+			return err
+		}
+		items, err := w.ListWorkItems(ctx, store.WorkItemFilter{Kind: kind}, false)
+		if err != nil {
+			return err
+		}
+		var ready []domain.WorkItem
+		for i := range items {
+			if domain.IsReady(&items[i], meta.OpenStatuses()) && (limit <= 0 || len(ready) < limit) {
+				ready = append(ready, items[i])
+			}
+		}
+		return printItems(cmd, ready, "Nothing is ready.")
+	},
+}
+
 // printItems prints items as a table or as JSON.
 func printItems(cmd *cobra.Command, items []domain.WorkItem, none string) error {
 	if jsonOutput(cmd) {
@@ -542,6 +575,7 @@ func init() {
 
 	workCmd.AddCommand(workCreateCmd)
 	workCmd.AddCommand(workListCmd)
+	workCmd.AddCommand(workReadyCmd)
 	workCmd.AddCommand(workShowCmd)
 	workCmd.AddCommand(workCommentCmd)
 	workCmd.AddCommand(workCloseCmd)
@@ -561,6 +595,9 @@ func init() {
 	workCreateCmd.Flags().StringSliceP("label", "l", nil, "Labels")
 	workCreateCmd.Flags().StringP("kind", "k", "task", "Work kind")
 	workCreateCmd.MarkFlagRequired("title")
+
+	workReadyCmd.Flags().StringP("kind", "k", "", "Filter by kind")
+	workReadyCmd.Flags().IntP("limit", "n", 0, "List at most this many (0: all)")
 
 	workListCmd.Flags().StringP("status", "s", "", "Filter by status")
 	workListCmd.Flags().StringP("kind", "k", "", "Filter by kind")

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -207,4 +208,38 @@ func TestJSONOutput(t *testing.T) {
 	if out := p.ok("work", "list", "--kind", "plan", "--json"); out != "[]\n" {
 		t.Errorf("empty list: %q", out)
 	}
+}
+
+func TestReady(t *testing.T) {
+	p := newProject(t)
+	ready := func(want string, args ...string) {
+		t.Helper()
+		var items []struct{ SharedID string }
+		if err := json.Unmarshal([]byte(p.ok(append([]string{"work", "ready", "--json"}, args...)...)), &items); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, it := range items {
+			got = append(got, it.SharedID)
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("ready = %q, want %q", s, want)
+		}
+	}
+	for range 4 {
+		p.ok("work", "create", "-t", "T")
+	}
+	p.ok("work", "create", "-t", "T", "-k", "plan")
+	ready("ACME-1 ACME-2 ACME-3 ACME-4 ACME-5")
+	p.ok("work", "lease", "ACME-1")
+	p.ok("work", "block", "ACME-2", "-r", "r")
+	p.ok("work", "close", "ACME-3")
+	ready("ACME-4 ACME-5")
+	ready("ACME-5", "-k", "plan")
+	if n := strings.Count(p.ok("work", "ready", "-n", "1"), "\n"); n != 1 {
+		t.Errorf("-n 1 listed %d", n)
+	}
+	p.ok("work", "lease-release", "ACME-1")
+	ready("ACME-1 ACME-4 ACME-5")
 }
