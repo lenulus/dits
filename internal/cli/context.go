@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lenulus/dits/internal/domain"
 	"github.com/lenulus/dits/internal/workops"
@@ -23,45 +22,6 @@ func waitingRefs(q *domain.Queue, id domain.WorkItemID) []string {
 		refs = append(refs, itemRef(on))
 	}
 	return refs
-}
-
-// stateNote says why an unfinished item cannot be picked up or, if it can,
-// what to know before starting it.
-func stateNote(q *domain.Queue, wi *domain.WorkItem, who *domain.People) string {
-	waiting := q.WaitingFor(wi.ID)
-	switch {
-	case q.IsDone(wi):
-		return ""
-	case wi.LeaseHolder != nil:
-		what := "leased by"
-		if wi.CurrentAttempt != nil {
-			what = "in progress by"
-		}
-		return fmt.Sprintf("%s %s until %s", what, who.Show(*wi.LeaseHolder), wi.LeaseExpiresAt.Format(time.TimeOnly))
-	case wi.Blocked:
-		return "blocked: " + wi.BlockedReason
-	case wi.CompletedAttempt != nil:
-		return "completed, not closed"
-	case wi.FailedAttempt != nil:
-		return "failed; reopen it to try again"
-	case len(waiting) > 0:
-		ids := make([]string, len(waiting))
-		for i, on := range waiting {
-			ids[i] = workItemDisplayID(on)
-		}
-		return "waits for " + strings.Join(ids, ", ")
-	}
-	var notes []string
-	if a := wi.Interrupted(); a != nil {
-		notes = append(notes, "started by "+who.Show(a.ActorID)+", then interrupted")
-	}
-	switch n := len(q.HoldsUp(wi.ID)); {
-	case n == 1:
-		notes = append(notes, "1 other item waits for this")
-	case n > 1:
-		notes = append(notes, fmt.Sprintf("%d other items wait for this", n))
-	}
-	return strings.Join(notes, "; ")
 }
 
 // readyAfter lists the items that are ready now and were not in before.
@@ -132,7 +92,7 @@ func printReady(ctx context.Context, w *workops.WorkOps, q *domain.Queue, items,
 	}
 	for i := range ready {
 		wi := &ready[i]
-		note := stateNote(q, wi, who)
+		note := workops.StateNote(q, wi, who)
 		if note != "" {
 			note = "  (" + note + ")"
 		}

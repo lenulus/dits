@@ -305,7 +305,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	tool("dits_work_inbox", "List what is waiting on you: handoffs to you, plans, reviews and evals to answer, results of items you created or completed that are not closed yet, your interrupted attempts, and unfinished items you have leased or are assigned.",
 		inbox, readOnly())
 
-	tool("dits_work_list", "List work items, without the closed ones.",
+	tool("dits_work_list", "List work items, without the closed ones: titles, and who has each or what it waits for. dits_work_show gives the rest about one, as does dits_work_lease.",
 		listItems, readOnly(),
 		mcp.WithBoolean("ready", mcp.Description("Only items that can be picked up now, most important first: open, not leased, blocked or already completed, and with every dependency (and, for a parent, every child) done")),
 		str("status", "Only items with this status"),
@@ -610,7 +610,11 @@ func listItems(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest)
 	if req.GetBool("ready", false) {
 		items = q.Ready(items)
 	}
-	return workops.ItemViews(q, items), nil
+	who, err := w.People(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return workops.ItemRows(q, items, who), nil
 }
 
 func showProject(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (any, error) {

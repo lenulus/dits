@@ -64,7 +64,7 @@ escalate with `dits_work_block` and a human-readable reason.
 ```
 # Find ready execution work
 dits_work_list(ready=true, kind="execution")
-# -> [{"id": "01J...", "shared_id": "PROJ-42", "title": "rebuild index"}]
+# -> [{"SharedID": "PROJ-42", "Title": "rebuild index", "Ready": true, ...}]
 
 dits_work_lease(id="PROJ-42")
 # ... do work ...

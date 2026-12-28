@@ -227,3 +227,22 @@ func TestWaitingEndsWithTheClient(t *testing.T) {
 	ann("dits_work_lease", args{"id": "TEST-1", "action": "release"})
 	assert.NotContains(t, ann("dits_work_show", args{"id": "TEST-1"}), `"LeaseHolder":"`)
 }
+
+// Lists were most of what agents read, as each item came with its history.
+func TestListIsShort(t *testing.T) {
+	root := newProject(t)
+	ann, _ := agentTools(t, root, "ann")
+	bob, _ := agentTools(t, root, "bob")
+	bob("dits_work_inbox", nil) // now ann knows bob
+	ann("dits_work_create", args{"title": "A", "body": "Long story", "priority": "high"})
+	ann("dits_work_create", args{"title": "B", "depends_on": []string{"TEST-1"}})
+	ann("dits_work_update", args{"id": "TEST-2", "assign": "bob"})
+	assert.Equal(t, `[{"Kind":"task","Note":"1 other item waits for this","Priority":"high","Ready":true,"SharedID":"TEST-1","Status":"open","Title":"A"}]`,
+		ann("dits_work_list", args{"ready": true}))
+	bob("dits_work_lease", args{"id": "TEST-1"})
+	out := ann("dits_work_list", nil)
+	assert.Contains(t, out, `"Note":"in progress by bob until `)
+	assert.Contains(t, out, `{"Assignees":["bob"],"Kind":"task","Note":"waits for TEST-1","Priority":"medium","Ready":false,"SharedID":"TEST-2","Status":"open","Title":"B"}`)
+	assert.NotContains(t, out, "Long story")
+	assert.Contains(t, ann("dits_work_show", args{"id": "TEST-1"}), "Long story")
+}

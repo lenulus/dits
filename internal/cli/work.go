@@ -264,7 +264,7 @@ func printItems(cmd *cobra.Command, w *workops.WorkOps, q *domain.Queue, items [
 	}
 	for i := range items {
 		wi := &items[i]
-		note := stateNote(q, wi, who)
+		note := workops.StateNote(q, wi, who)
 		if note != "" {
 			note = "  (" + note + ")"
 		}

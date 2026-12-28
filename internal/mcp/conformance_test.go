@@ -173,7 +173,15 @@ func TestReadyFilterConformance(t *testing.T) {
 
 	// --- Path A: dits_work_list MCP tool ---
 
-	mcpIDs := callMCPReadyList(t, root)
+	all, err := w.ListWorkItems(ctx, store.WorkItemFilter{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, wi := range all {
+		ids[string(wi.SharedID)] = string(wi.ID)
+	}
+	mcpIDs := callMCPReadyList(t, root, ids)
 
 	// --- Path B: GET /api/v2/work?ready=true HTTP endpoint ---
 
@@ -204,7 +212,7 @@ func TestReadyFilterConformance(t *testing.T) {
 	}
 }
 
-func callMCPReadyList(t *testing.T, root string) []string {
+func callMCPReadyList(t *testing.T, root string, ids map[string]string) []string {
 	t.Helper()
 	srv := NewServer(Config{ProjectRoot: root})
 	cli, err := mcpgo.NewInProcessClient(srv)
@@ -233,13 +241,13 @@ func callMCPReadyList(t *testing.T, root string) []string {
 		t.Fatalf("dits_work_list returned error result: %s", contentString(res))
 	}
 
-	var items []domain.WorkItem
+	var items []struct{ SharedID string }
 	if err := json.Unmarshal([]byte(contentString(res)), &items); err != nil {
 		t.Fatalf("decode mcp ready list: %v", err)
 	}
 	out := make([]string, 0, len(items))
 	for _, wi := range items {
-		out = append(out, string(wi.ID))
+		out = append(out, ids[wi.SharedID])
 	}
 	sort.Strings(out)
 	return out
