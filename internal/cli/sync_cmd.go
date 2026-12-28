@@ -25,13 +25,25 @@ var syncCmd = &cobra.Command{
 		w.SetLogger(cliLogger)
 		defer w.Shutdown()
 
-		fmt.Printf("Syncing with %s...\n", firstNonEmpty(serverURL, w.Proj.Config.ServerURL))
+		if !jsonOutput(cmd) {
+			fmt.Printf("Syncing with %s...\n", firstNonEmpty(serverURL, w.Proj.Config.ServerURL))
+		}
 
 		res, err := w.Sync(context.Background(), serverURL)
 		if err != nil {
 			return err
 		}
 
+		if jsonOutput(cmd) {
+			renumbered := []map[string]any{}
+			for _, c := range res.Renumbered {
+				renumbered = append(renumbered, map[string]any{"old": c.Old, "new": c.New, "title": c.Title})
+			}
+			return printJSON(map[string]any{
+				"pushed": res.Pushed, "pulled": res.Pulled, "new_shared_ids": res.NewSharedIDs, "renumbered": renumbered,
+				"blobs_uploaded": res.BlobsUploaded, "blobs_downloaded": res.BlobsDownloaded,
+			})
+		}
 		fmt.Printf("  Pushed %d events\n", res.Pushed)
 		fmt.Printf("  Pulled %d events\n", res.Pulled)
 		if res.NewSharedIDs > 0 {
@@ -135,6 +147,7 @@ var remoteShowCmd = &cobra.Command{
 }
 
 func init() {
+	syncCmd.Flags().Bool("json", false, "Print the result as JSON")
 	syncCmd.Flags().StringP("server", "s", "", "Server URL (overrides config)")
 
 	remoteCmd.AddCommand(remoteSetCmd)

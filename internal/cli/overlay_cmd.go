@@ -30,8 +30,7 @@ var issueAnnotateCmd = &cobra.Command{
 		if err := proj.DB.SetAnnotation(ctx, wi.ID, args[1], args[2]); err != nil {
 			return err
 		}
-		fmt.Printf("Set annotation %s=%s on %s (local only)\n", args[1], args[2], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"key": args[1], "value": args[2]}, "Set annotation %s=%s on %s (local only)\n", args[1], args[2], workItemDisplayID(wi))
 	},
 }
 
@@ -55,6 +54,12 @@ var issueAnnotationsCmd = &cobra.Command{
 		annotations, err := proj.DB.GetAnnotations(ctx, wi.ID)
 		if err != nil {
 			return err
+		}
+		if jsonOutput(cmd) {
+			if annotations == nil {
+				annotations = map[string]string{}
+			}
+			return printJSON(annotations)
 		}
 		if len(annotations) == 0 {
 			fmt.Println("No annotations.")
@@ -93,8 +98,7 @@ var issueAnnotateDeleteCmd = &cobra.Command{
 		if err := proj.DB.DeleteAnnotation(ctx, wi.ID, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Deleted annotation %q on %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"key": args[1]}, "Deleted annotation %q on %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -120,8 +124,7 @@ var issuePrivateLabelAddCmd = &cobra.Command{
 		if err := proj.DB.AddPrivateLabel(ctx, wi.ID, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Added private label %q to %s (local only)\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"label": args[1]}, "Added private label %q to %s (local only)\n", args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -145,8 +148,7 @@ var issuePrivateLabelRemoveCmd = &cobra.Command{
 		if err := proj.DB.RemovePrivateLabel(ctx, wi.ID, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Removed private label %q from %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"label": args[1]}, "Removed private label %q from %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,5 +103,108 @@ func TestErrorsAreShort(t *testing.T) {
 		if !strings.Contains(got, "Usage: dits work "+args[1]) || strings.Count(got, "\n") != 3 {
 			t.Errorf("%v: %q", args, got)
 		}
+	}
+}
+
+// json runs a command with --json and decodes its output.
+func (p cliProject) json(args ...string) map[string]any {
+	p.t.Helper()
+	out := p.ok(append(args, "--json")...)
+	var v map[string]any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		p.t.Fatalf("dits %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return v
+}
+
+// Every work command must honour --json, since the flag is accepted by all.
+func TestJSONOutput(t *testing.T) {
+	p := newProject(t)
+	if err := os.WriteFile(filepath.Join(p.dir, "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	me, _ := p.json("identity", "show")["actor_id"].(string)
+	p.ok("meta", "label", "add", "--slug", "bug")
+	p.ok("work", "create", "-t", "Other")
+	tested := map[string]bool{"list": true, "ready": true}
+	// check runs one command on ACME-1 and returns the given field.
+	check := func(field string, args ...string) string {
+		t.Helper()
+		tested[args[0]] = true
+		got := p.json(append([]string{"work"}, args...)...)
+		if args[0] != "annotations" && args[0] != "show" && got["id"] != "ACME-2" {
+			t.Errorf("%s: id = %v", args[0], got["id"])
+		}
+		if field == "" {
+			return ""
+		}
+		v, ok := got[field]
+		if !ok || v == "" || v == nil {
+			t.Errorf("%s: no %s in %v", args[0], field, got)
+		}
+		s, _ := v.(string)
+		return s
+	}
+	const id = "ACME-2"
+	check("title", "create", "-t", "Main <b>")
+	check("", "comment", id, "-b", "c")
+	check("previous_status", "status", id, "in_progress")
+	check("status", "status", id, "open")
+	check("label", "label-add", id, "bug")
+	check("label", "label-remove", id, "bug")
+	check("actor", "assign", id, me)
+	check("actor", "unassign", id, me)
+	check("target", "link", id, "blocks", "ACME-1")
+	check("target", "unlink", id, "blocks", "ACME-1")
+	check("artifact_id", "detach", id, check("artifact_id", "attach", id, "f.txt"))
+	check("lease_id", "lease", id)
+	check("lease_expires_at", "lease-renew", id, "--duration", "10m")
+	check("attempt_id", "start", id)
+	check("lease_expires_at", "checkpoint", id, "-s", "half", "-p", "0.5")
+	check("retryable", "fail", id, "--error", "e", "--retryable")
+	check("attempt_id", "start", id)
+	attempt := check("attempt_id", "complete", id)
+	check("eval_id", "eval-complete", id, "--verdict", "pass", "--eval-id", check("eval_id", "eval-request", id, "-s", "s"))
+	check("subject", "retain", id, "--subject", attempt, "--subject-kind", "attempt")
+	check("subject", "discard", id, "--subject", attempt, "--subject-kind", "attempt")
+	check("", "lease-release", id)
+	check("blocked", "block", id, "-r", "r")
+	check("blocked", "unblock", id)
+	check("", "observe", id, "-s", "s")
+	check("", "finding", id, "-s", "s")
+	check("plan_id", "plan", id, "-s", "s", "--plan", "p")
+	check("accepted", "plan-accept", id)
+	check("plan_id", "plan", id, "-s", "s", "--plan", "p")
+	check("accepted", "plan-reject", id, "--reason", "r")
+	check("handoff_id", "handoff", id, "--to", me, "--context", "c")
+	check("accepted", "handoff-accept", id)
+	check("handoff_id", "handoff", id, "--to", me, "--context", "c")
+	check("accepted", "handoff-reject", id, "--reason", "r")
+	check("review_id", "review", id, "-s", "s")
+	check("verdict", "review-complete", id, "--verdict", "approve")
+	check("key", "annotate", id, "k", "v")
+	check("k", "annotations", id)
+	check("key", "annotate-delete", id, "k")
+	check("label", "private-label-add", id, "l")
+	check("label", "private-label-remove", id, "l")
+	check("status", "close", id)
+	check("status", "reopen", id)
+	check("Title", "show", id)
+
+	for _, c := range workCmd.Commands() {
+		if !tested[c.Name()] {
+			t.Errorf("%s: --json is not tested", c.Name())
+		}
+	}
+
+	out := p.ok("work", "show", id, "--json")
+	if !strings.Contains(out, `"Main <b>"`) {
+		t.Errorf("title is escaped: %s", out)
+	}
+	if out := p.ok("work", "show", "ACME-1", "--json"); strings.Contains(out, "null") || strings.Contains(out, "[]") || !strings.Contains(out, `"Blocked": false`) {
+		t.Errorf("show has empty fields: %s", out)
+	}
+	if out := p.ok("work", "list", "--kind", "plan", "--json"); out != "[]\n" {
+		t.Errorf("empty list: %q", out)
 	}
 }

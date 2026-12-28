@@ -38,8 +38,7 @@ func planDecisionCmd(use, short string, accept bool, commentFlag, done string) *
 		if _, err := w.DecidePlan(ctx, wi.ID, domain.EventID(plan), accept, comment); err != nil {
 			return err
 		}
-		fmt.Printf("%s plan on %s\n", done, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"accepted": accept}, "%s plan on %s\n", done, workItemDisplayID(wi))
 	})
 	cmd.Flags().String("plan-id", "", "Plan ID (default: the only pending plan)")
 	return cmd
@@ -52,8 +51,7 @@ func handoffDecisionCmd(use, short string, accept bool, commentFlag, done string
 		if _, err := w.DecideHandoff(ctx, wi.ID, domain.HandoffID(handoff), accept, comment); err != nil {
 			return err
 		}
-		fmt.Printf("%s handoff of %s\n", done, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"accepted": accept}, "%s handoff of %s\n", done, workItemDisplayID(wi))
 	})
 	cmd.Flags().String("handoff-id", "", "Handoff ID (default: the only pending handoff to you)")
 	return cmd
@@ -79,8 +77,7 @@ func init() {
 		if _, err := w.ReviewComplete(ctx, wi.ID, domain.ReviewID(review), verdict, comment); err != nil {
 			return err
 		}
-		fmt.Printf("Review of %s: %s\n", workItemDisplayID(wi), verdict)
-		return nil
+		return report(cmd, wi, map[string]any{"verdict": verdict}, "Review of %s: %s\n", workItemDisplayID(wi), verdict)
 	})
 	reviewComplete.Flags().String("review-id", "", "Review ID (default: the only pending review)")
 	reviewComplete.Flags().String("verdict", "", "approve, request_changes or reject (required)")

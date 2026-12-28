@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -19,20 +18,6 @@ var workCmd = &cobra.Command{
 }
 
 // --- Helpers ---
-
-func jsonOutput(cmd *cobra.Command) bool {
-	v, _ := cmd.Flags().GetBool("json")
-	return v
-}
-
-func printJSON(v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(data))
-	return nil
-}
 
 func openWorkOps() (*workops.WorkOps, error) {
 	w, err := workops.Open()
@@ -76,8 +61,7 @@ var workCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Created %s (%s): %s [%s]\n", res.SharedID, res.WorkItem.ID, res.WorkItem.Title, res.WorkItem.Kind)
-		return nil
+		return report(cmd, res.WorkItem, map[string]any{"kind": res.WorkItem.Kind, "title": res.WorkItem.Title, "status": res.WorkItem.Status}, "Created %s (%s): %s [%s]\n", res.SharedID, res.WorkItem.ID, res.WorkItem.Title, res.WorkItem.Kind)
 	},
 }
 
@@ -109,28 +93,24 @@ var workListCmd = &cobra.Command{
 			return err
 		}
 
-		if len(items) == 0 {
-			if !jsonOutput(cmd) {
-				fmt.Println("No work items found.")
-			} else {
-				fmt.Println("[]")
-			}
-			return nil
-		}
-
-		if jsonOutput(cmd) {
-			return printJSON(items)
-		}
-
-		for _, wi := range items {
-			id := string(wi.SharedID)
-			if id == "" {
-				id = string(wi.ID)
-			}
-			fmt.Printf("%-12s %-12s %-14s %s\n", id, wi.Kind, wi.Status, wi.Title)
-		}
-		return nil
+		return printItems(cmd, items, "No work items found.")
 	},
+}
+
+// printItems prints items as a table or as JSON.
+func printItems(cmd *cobra.Command, items []domain.WorkItem, none string) error {
+	if jsonOutput(cmd) {
+		return printItemsJSON(items)
+	}
+	if len(items) == 0 {
+		fmt.Println(none)
+		return nil
+	}
+	for i := range items {
+		wi := &items[i]
+		fmt.Printf("%-12s %-12s %-14s %s\n", workItemDisplayID(wi), wi.Kind, wi.Status, wi.Title)
+	}
+	return nil
 }
 
 var workShowCmd = &cobra.Command{
@@ -152,7 +132,7 @@ var workShowCmd = &cobra.Command{
 		}
 
 		if jsonOutput(cmd) {
-			return printJSON(wi)
+			return printJSON(itemJSON(*wi))
 		}
 
 		id := workItemDisplayID(wi)
@@ -301,8 +281,10 @@ var workCommentCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		_, err = w.Comment(ctx, wi.ID, body)
-		return err
+		if _, err := w.Comment(ctx, wi.ID, body); err != nil {
+			return err
+		}
+		return report(cmd, wi, nil, "Commented on %s\n", workItemDisplayID(wi))
 	},
 }
 
@@ -321,14 +303,13 @@ var workCloseCmd = &cobra.Command{
 			return err
 		}
 		if wi.Status == "closed" {
-			fmt.Println("Already closed.")
-			return nil
+			return report(cmd, wi, map[string]any{"status": wi.Status, "changed": false}, "Already closed.\n")
 		}
-		if _, err := w.Close(ctx, wi.ID); err != nil {
+		updated, err := w.Close(ctx, wi.ID)
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Closed %s\n", workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"status": updated.Status}, "Closed %s\n", workItemDisplayID(wi))
 	},
 }
 
@@ -347,14 +328,13 @@ var workReopenCmd = &cobra.Command{
 			return err
 		}
 		if wi.Status != "closed" && wi.CompletedAttempt == nil && wi.FailedAttempt == nil {
-			fmt.Println("Not closed, completed or failed.")
-			return nil
+			return report(cmd, wi, map[string]any{"status": wi.Status, "changed": false}, "Not closed, completed or failed.\n")
 		}
-		if _, err := w.Reopen(ctx, wi.ID); err != nil {
+		updated, err := w.Reopen(ctx, wi.ID)
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Reopened %s\n", workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"status": updated.Status}, "Reopened %s\n", workItemDisplayID(wi))
 	},
 }
 
@@ -376,8 +356,7 @@ var workStatusCmd = &cobra.Command{
 		if _, err := w.SetStatus(ctx, wi.ID, wi.Status, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Status: %s -> %s on %s\n", wi.Status, args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"status": args[1], "previous_status": wi.Status}, "Status: %s -> %s on %s\n", wi.Status, args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -398,8 +377,7 @@ var workLabelAddCmd = &cobra.Command{
 		if _, err := w.AddLabel(ctx, wi.ID, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Added label %q to %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"label": args[1]}, "Added label %q to %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -420,8 +398,7 @@ var workLabelRemoveCmd = &cobra.Command{
 		if _, err := w.RemoveLabel(ctx, wi.ID, args[1]); err != nil {
 			return err
 		}
-		fmt.Printf("Removed label %q from %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"label": args[1]}, "Removed label %q from %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -442,8 +419,7 @@ var workAssignCmd = &cobra.Command{
 		if _, err := w.Assign(ctx, wi.ID, domain.ActorID(args[1])); err != nil {
 			return err
 		}
-		fmt.Printf("Assigned %s to %s\n", workItemDisplayID(wi), args[1])
-		return nil
+		return report(cmd, wi, map[string]any{"actor": args[1]}, "Assigned %s to %s\n", workItemDisplayID(wi), args[1])
 	},
 }
 
@@ -464,8 +440,7 @@ var workUnassignCmd = &cobra.Command{
 		if _, err := w.Unassign(ctx, wi.ID, domain.ActorID(args[1])); err != nil {
 			return err
 		}
-		fmt.Printf("Unassigned %s from %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"actor": args[1]}, "Unassigned %s from %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 
@@ -490,8 +465,7 @@ var workLinkCmd = &cobra.Command{
 		if _, err := w.Link(ctx, wi.ID, args[1], target.ID); err != nil {
 			return err
 		}
-		fmt.Printf("%s %s %s\n", workItemDisplayID(wi), args[1], workItemDisplayID(target))
-		return nil
+		return report(cmd, wi, map[string]any{"relation": args[1], "target": workItemDisplayID(target)}, "%s %s %s\n", workItemDisplayID(wi), args[1], workItemDisplayID(target))
 	},
 }
 
@@ -516,8 +490,7 @@ var workUnlinkCmd = &cobra.Command{
 		if _, err := w.Unlink(ctx, wi.ID, args[1], target.ID); err != nil {
 			return err
 		}
-		fmt.Printf("Unlinked %s %s %s\n", workItemDisplayID(wi), args[1], workItemDisplayID(target))
-		return nil
+		return report(cmd, wi, map[string]any{"relation": args[1], "target": workItemDisplayID(target)}, "Unlinked %s %s %s\n", workItemDisplayID(wi), args[1], workItemDisplayID(target))
 	},
 }
 
@@ -539,8 +512,7 @@ var workAttachCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Attached %s to %s (%s, %d bytes)\n", res.Filename, workItemDisplayID(wi), res.ArtifactID, res.SizeBytes)
-		return nil
+		return report(cmd, wi, map[string]any{"artifact_id": res.ArtifactID, "filename": res.Filename, "size_bytes": res.SizeBytes}, "Attached %s to %s (%s, %d bytes)\n", res.Filename, workItemDisplayID(wi), res.ArtifactID, res.SizeBytes)
 	},
 }
 
@@ -561,12 +533,13 @@ var workDetachCmd = &cobra.Command{
 		if _, err := w.Detach(ctx, wi.ID, domain.ArtifactID(args[1])); err != nil {
 			return err
 		}
-		fmt.Printf("Detached %s from %s\n", args[1], workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"artifact_id": args[1]}, "Detached %s from %s\n", args[1], workItemDisplayID(wi))
 	},
 }
 
 func init() {
+	workCmd.PersistentFlags().Bool("json", false, "Print the result as JSON")
+
 	workCmd.AddCommand(workCreateCmd)
 	workCmd.AddCommand(workListCmd)
 	workCmd.AddCommand(workShowCmd)
@@ -592,9 +565,6 @@ func init() {
 	workListCmd.Flags().StringP("status", "s", "", "Filter by status")
 	workListCmd.Flags().StringP("kind", "k", "", "Filter by kind")
 	workListCmd.Flags().BoolP("all", "a", false, "Include closed")
-	workListCmd.Flags().Bool("json", false, "JSON output")
-
-	workShowCmd.Flags().Bool("json", false, "JSON output")
 
 	workCommentCmd.Flags().StringP("body", "b", "", "Comment body (required)")
 	workCommentCmd.MarkFlagRequired("body")

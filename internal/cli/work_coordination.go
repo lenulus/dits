@@ -30,8 +30,7 @@ var workLeaseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Leased %s (lease %s, expires %s)\n", workItemDisplayID(wi), res.LeaseID, res.LeaseExpiresAt.Format(time.RFC3339))
-		return nil
+		return report(cmd, wi, map[string]any{"lease_id": res.LeaseID, "lease_expires_at": res.LeaseExpiresAt}, "Leased %s (lease %s, expires %s)\n", workItemDisplayID(wi), res.LeaseID, res.LeaseExpiresAt.Format(time.RFC3339))
 	},
 }
 
@@ -59,8 +58,7 @@ var workLeaseRenewCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Lease on %s expires %s\n", workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339))
-		return nil
+		return report(cmd, wi, map[string]any{"lease_expires_at": res.LeaseExpiresAt}, "Lease on %s expires %s\n", workItemDisplayID(wi), res.LeaseExpiresAt.Format(time.RFC3339))
 	},
 }
 
@@ -83,8 +81,7 @@ var workLeaseReleaseCmd = &cobra.Command{
 		if _, err := w.LeaseRelease(ctx, wi.ID, reason); err != nil {
 			return err
 		}
-		fmt.Printf("Released lease on %s\n", workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, nil, "Released lease on %s\n", workItemDisplayID(wi))
 	},
 }
 
@@ -106,8 +103,7 @@ var workStartCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Started attempt %s on %s\n", res.AttemptID, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"attempt_id": res.AttemptID}, "Started attempt %s on %s\n", res.AttemptID, workItemDisplayID(wi))
 	},
 }
 
@@ -134,8 +130,7 @@ var workCompleteCmd = &cobra.Command{
 		if _, err := w.Complete(ctx, wi.ID, summary); err != nil {
 			return err
 		}
-		fmt.Printf("Completed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
 	},
 }
 
@@ -162,11 +157,11 @@ var workFailCmd = &cobra.Command{
 		if _, err := w.Fail(ctx, wi.ID, errMsg, retryable); err != nil {
 			return err
 		}
-		fmt.Printf("Failed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
+		text := fmt.Sprintf("Failed attempt %s on %s\n", attemptID, workItemDisplayID(wi))
 		if !retryable {
-			fmt.Printf("Not retryable: out of the ready queue until reopened (dits work reopen %s)\n", workItemDisplayID(wi))
+			text += fmt.Sprintf("Not retryable: out of the ready queue until reopened (dits work reopen %s)\n", workItemDisplayID(wi))
 		}
-		return nil
+		return report(cmd, wi, map[string]any{"attempt_id": attemptID, "retryable": retryable}, "%s", text)
 	},
 }
 
@@ -191,11 +186,11 @@ var workCheckpointCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Checkpoint [%.0f%%] %s on %s\n", progress*100, summary, workItemDisplayID(wi))
+		text := fmt.Sprintf("Checkpoint [%.0f%%] %s on %s\n", progress*100, summary, workItemDisplayID(wi))
 		if updated.LeaseExpiresAt != nil {
-			fmt.Printf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
+			text += fmt.Sprintf("Lease expires %s\n", updated.LeaseExpiresAt.Format(time.RFC3339))
 		}
-		return nil
+		return report(cmd, wi, map[string]any{"lease_expires_at": updated.LeaseExpiresAt}, "%s", text)
 	},
 }
 
@@ -217,8 +212,7 @@ var workBlockCmd = &cobra.Command{
 		if _, err := w.Block(ctx, wi.ID, reason); err != nil {
 			return err
 		}
-		fmt.Printf("Blocked %s: %s\n", workItemDisplayID(wi), reason)
-		return nil
+		return report(cmd, wi, map[string]any{"blocked": true}, "Blocked %s: %s\n", workItemDisplayID(wi), reason)
 	},
 }
 
@@ -240,8 +234,7 @@ var workUnblockCmd = &cobra.Command{
 		if _, err := w.Unblock(ctx, wi.ID, reason); err != nil {
 			return err
 		}
-		fmt.Printf("Unblocked %s\n", workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"blocked": false}, "Unblocked %s\n", workItemDisplayID(wi))
 	},
 }
 
@@ -263,8 +256,7 @@ var workObserveCmd = &cobra.Command{
 		if _, err := w.Observe(ctx, wi.ID, summary); err != nil {
 			return err
 		}
-		fmt.Printf("Observed: %s\n", summary)
-		return nil
+		return report(cmd, wi, nil, "Observed: %s\n", summary)
 	},
 }
 
@@ -287,8 +279,7 @@ var workFindingCmd = &cobra.Command{
 		if _, err := w.Finding(ctx, wi.ID, statement, confidence); err != nil {
 			return err
 		}
-		fmt.Printf("Finding [%.0f%%]: %s\n", confidence*100, statement)
-		return nil
+		return report(cmd, wi, nil, "Finding [%.0f%%]: %s\n", confidence*100, statement)
 	},
 }
 
@@ -308,11 +299,15 @@ var workPlanCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if _, err := w.Plan(ctx, wi.ID, summary, plan); err != nil {
+		updated, err := w.Plan(ctx, wi.ID, summary, plan)
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Plan proposed: %s\n", summary)
-		return nil
+		fields := map[string]any{}
+		if n := len(updated.Plans); n > 0 {
+			fields["plan_id"] = updated.Plans[n-1].EventID
+		}
+		return report(cmd, wi, fields, "Plan proposed: %s\n", summary)
 	},
 }
 
@@ -336,8 +331,7 @@ var workHandoffCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Handed off %s to %s (%s)\n", workItemDisplayID(wi), to, res.HandoffID)
-		return nil
+		return report(cmd, wi, map[string]any{"handoff_id": res.HandoffID}, "Handed off %s to %s (%s)\n", workItemDisplayID(wi), to, res.HandoffID)
 	},
 }
 
@@ -360,8 +354,7 @@ var workReviewCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Review requested on %s (%s): %s\n", workItemDisplayID(wi), res.ReviewID, scope)
-		return nil
+		return report(cmd, wi, map[string]any{"review_id": res.ReviewID}, "Review requested on %s (%s): %s\n", workItemDisplayID(wi), res.ReviewID, scope)
 	},
 }
 
@@ -387,8 +380,7 @@ var workEvalRequestCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Eval requested on %s (%s): %s\n", workItemDisplayID(wi), res.EvalID, scope)
-		return nil
+		return report(cmd, wi, map[string]any{"eval_id": res.EvalID}, "Eval requested on %s (%s): %s\n", workItemDisplayID(wi), res.EvalID, scope)
 	},
 }
 
@@ -435,8 +427,7 @@ var workEvalCompleteCmd = &cobra.Command{
 		if _, err := w.EvalComplete(ctx, wi.ID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary, metricsJSON); err != nil {
 			return err
 		}
-		fmt.Printf("Eval completed on %s: %s\n", workItemDisplayID(wi), verdict)
-		return nil
+		return report(cmd, wi, map[string]any{"eval_id": evalID, "verdict": verdict}, "Eval completed on %s: %s\n", workItemDisplayID(wi), verdict)
 	},
 }
 
@@ -461,8 +452,7 @@ var workRetainCmd = &cobra.Command{
 		if _, err := w.Retain(ctx, wi.ID, subjectKind, subjectRef, reason, evalRef); err != nil {
 			return err
 		}
-		fmt.Printf("Retained %s %s on %s\n", subjectKind, subjectRef, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"subject_kind": subjectKind, "subject": subjectRef}, "Retained %s %s on %s\n", subjectKind, subjectRef, workItemDisplayID(wi))
 	},
 }
 
@@ -486,8 +476,7 @@ var workDiscardCmd = &cobra.Command{
 		if _, err := w.Discard(ctx, wi.ID, subjectKind, subjectRef, reason); err != nil {
 			return err
 		}
-		fmt.Printf("Discarded %s %s on %s\n", subjectKind, subjectRef, workItemDisplayID(wi))
-		return nil
+		return report(cmd, wi, map[string]any{"subject_kind": subjectKind, "subject": subjectRef}, "Discarded %s %s on %s\n", subjectKind, subjectRef, workItemDisplayID(wi))
 	},
 }
 
