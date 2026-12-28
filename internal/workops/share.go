@@ -64,7 +64,7 @@ func (w *WorkOps) claim(ctx context.Context, pick picker, tries int) (*LeaseResu
 	ctx, cancel := context.WithTimeout(ctx, shareTimeout)
 	defer cancel()
 	unreachable := func(err error) error {
-		return fmt.Errorf("the server did not grant the lease: %w. To work without it, use --offline: someone else may then do the same work, or may have finished it already", err)
+		return &unreachableError{fmt.Errorf("the server did not grant the lease: %w. To work without it, use --offline: someone else may then do the same work, or may have finished it already", err)}
 	}
 	token, err := w.Proj.RemoteToken(w.Proj.Config.ServerURL)
 	if err != nil {
@@ -153,3 +153,8 @@ func (w *WorkOps) RefreshItem(ctx context.Context, ref string) (*domain.WorkItem
 	w.Refresh(ctx)
 	return w.ResolveWorkItem(ctx, ref)
 }
+
+// unreachableError means that the server could not be asked for a lease.
+type unreachableError struct{ error }
+
+func (e *unreachableError) Unwrap() error { return e.error }

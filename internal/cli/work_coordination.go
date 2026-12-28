@@ -17,9 +17,22 @@ import (
 var workLeaseCmd = &cobra.Command{
 	Use:        "lease <id> | --next",
 	Short:      "Claim an item so nobody else works on it, until the lease expires",
-	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.\n\nIf the project has a server, the server grants the lease, so nobody else can have it. This command, and those that start, checkpoint, finish or release work, sync by themselves.\n\nWith --next, you get the item to do next and its description: your own interrupted work first, then what is assigned to you, then the first of dits work ready that is not meant for someone else. Agents that ask at the same time get different items. It fails if you still hold another item, or if nothing is free.",
+	Long:       "Claim an item so nobody else works on it. The lease lasts 30 minutes unless the kind's lease policy says otherwise; the output gives the time it expires. Keep it with checkpoint or lease-renew.\n\nIf the project has a server, the server grants the lease, so nobody else can have it. This command, and those that start, checkpoint, finish or release work, sync by themselves.\n\nWith --next, you get the item to do next and its description: your own interrupted work first, then what is assigned to you, then the first of dits work ready that is not meant for someone else. Agents that ask at the same time get different items. It fails if you still hold another item, if all work is finished, or if nothing is free. Add --wait to wait for an item in that last case, for up to 100 seconds or, for example, --wait=10m. There is no need to run ready, list or sync in a loop.",
 	SuggestFor: []string{"claim", "take", "acquire", "pick"},
 	Args: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("wait") {
+			if len(args) == 1 {
+				if _, err := time.ParseDuration(args[0]); err == nil {
+					return fmt.Errorf("write it with an equals sign: --wait=%s", args[0])
+				}
+			}
+			if next, _ := cmd.Flags().GetBool("next"); !next {
+				return errors.New("--wait goes with --next only")
+			}
+			if wait, _ := cmd.Flags().GetDuration("wait"); wait <= 0 {
+				return errors.New("--wait must be more than 0")
+			}
+		}
 		if next, _ := cmd.Flags().GetBool("next"); next != (len(args) == 0) || len(args) > 1 {
 			return errors.New("give either the ID of one item, or --next for the one to do next")
 		}
@@ -39,7 +52,15 @@ var workLeaseCmd = &cobra.Command{
 		var res *workops.LeaseResult
 		if len(args) == 0 {
 			kind, _ := cmd.Flags().GetString("kind")
-			res, err = w.LeaseNext(ctx, kind, offline)
+			wait, _ := cmd.Flags().GetDuration("wait")
+			res, err = w.LeaseNext(ctx, kind, offline, wait)
+			if errors.As(err, new(*workops.NothingFreeError)) {
+				if wait > 0 {
+					err = fmt.Errorf("waited %s, but %w. To go on waiting, run this again", wait, err)
+				} else {
+					err = fmt.Errorf("%w. To wait for an item, add --wait", err)
+				}
+			}
 		} else {
 			var wi *domain.WorkItem
 			if wi, err = w.ResolveWorkItem(ctx, args[0]); err == nil {
@@ -568,6 +589,8 @@ var workDiscardCmd = &cobra.Command{
 
 func init() {
 	workLeaseCmd.Flags().Bool("next", false, "Lease the item you should do next, and show it")
+	workLeaseCmd.Flags().Duration("wait", 0, "With --next: if nothing is free, wait for up to 100s, or for --wait=<duration>")
+	workLeaseCmd.Flags().Lookup("wait").NoOptDefVal = "100s" // agents' commands often end after 120
 	workLeaseCmd.Flags().StringP("kind", "k", "", "With --next: only items of this kind")
 	workLeaseCmd.Flags().Bool("offline", false, "Lease without asking the server; someone else may do the same")
 	workCmd.AddCommand(workLeaseCmd)

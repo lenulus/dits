@@ -468,7 +468,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			if req.GetString("id", "") != "" {
 				return mcp.NewToolResultError("give either id or next, not both"), nil
 			}
-			res, err := w.LeaseNext(ctx, kind, offline)
+			res, err := w.LeaseNext(ctx, kind, offline, 0)
 			if err != nil {
 				return errResult(err)
 			}

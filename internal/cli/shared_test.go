@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,6 +211,7 @@ func TestShowKeepsToTheItemMeant(t *testing.T) {
 }
 
 func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
+	t.Parallel()
 	stop := make(chan struct{})
 	slow := false
 	ts := newServer(t, func(h http.Handler) http.Handler {
@@ -295,5 +297,49 @@ func TestLeaseNextGivesEachAnother(t *testing.T) {
 				return []string{"--as", fmt.Sprintf("w%d", i), "work", "lease", "--next", "--json"}
 			})
 		})
+	}
+}
+
+// One waits on another machine, while the server is away for a moment.
+func TestLeaseNextWaitsForOtherMachines(t *testing.T) {
+	t.Parallel()
+	var away atomic.Bool
+	ts := newServer(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if away.Load() {
+				panic(http.ErrAbortHandler)
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	a := joined(t, ts.URL)
+	a.ok("work", "create", "First")
+	a.ok("work", "create", "Second", "--depends-on", "ACME-1")
+	a.ok("sync")
+	a.ok("work", "lease", "ACME-1")
+	b := joined(t, ts.URL)
+	done := make(chan string)
+	go func() {
+		out, errOut, _ := b.run("work", "lease", "--next", "--wait")
+		done <- errOut + out
+	}()
+	time.Sleep(time.Second)
+	away.Store(true)
+	time.Sleep(3500 * time.Millisecond)
+	away.Store(false)
+	a.ok("work", "close", "ACME-1")
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "Leased ACME-2") {
+			t.Errorf("waited: %s", out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it went on waiting")
+	}
+
+	away.Store(true)
+	start := time.Now()
+	if out := a.fails("work", "lease", "--next", "--wait"); !strings.Contains(out, "did not grant") || time.Since(start) > 10*time.Second {
+		t.Errorf("without a server from the start: %s", out)
 	}
 }

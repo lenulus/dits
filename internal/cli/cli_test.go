@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -694,4 +695,48 @@ func TestLeaseNext(t *testing.T) {
 	p.ok("work", "complete", "ACME-2", "x")
 	p.ok("work", "assign", "ACME-3", "w1")
 	says("1 meant for others", "--as", "w2", "work", "lease", "--next")
+}
+
+func TestLeaseNextWaits(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	says := func(want string, args ...string) {
+		t.Helper()
+		start := time.Now()
+		if out := p.fails(args...); !strings.Contains(out, want) {
+			t.Errorf("%v: %s", args, out)
+		}
+		if d := time.Since(start); d > 8*time.Second {
+			t.Errorf("%v took %s", args, d)
+		}
+	}
+	next := []string{"work", "lease", "--next"}
+	says("--wait=5m", append(next, "--wait", "5m")...)
+	says("more than 0", append(next, "--wait=0s")...)
+	says("with --next only", "work", "lease", "ACME-1", "--wait")
+	says("no unfinished work", append(next, "--wait")...) // at once
+
+	p.ok("work", "create", "A")
+	p.ok("work", "create", "B", "--depends-on", "ACME-1")
+	p.ok("--as", "w1", "work", "lease", "ACME-1")
+	p.ok("--as", "w1", "work", "start", "ACME-1")
+	says("you still hold", "--as", "w1", "work", "lease", "--next", "--wait") // at once
+	says("add --wait", next...)
+	says("waited 1s, but nothing is free now: 1 leased, 1 waiting", append(next, "--wait=1s")...)
+
+	done := make(chan string)
+	go func() {
+		out, errOut, _ := p.run(append(next, "--wait")...)
+		done <- errOut + out
+	}()
+	time.Sleep(500 * time.Millisecond)
+	p.ok("--as", "w1", "work", "complete", "ACME-1", "x")
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "waiting for up to 1m40s") || !strings.Contains(out, "Leased ACME-2") {
+			t.Errorf("waited: %s", out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it went on waiting")
+	}
 }

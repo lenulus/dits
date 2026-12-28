@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"mime"
 	"os"
 	"path/filepath"
@@ -822,10 +823,50 @@ func (w *WorkOps) Lease(ctx context.Context, id domain.WorkItemID, offline bool)
 // LeaseNext leases the item that the actor should do next, of one kind if kind
 // is not "". Several that ask at once get different items. It is for work on
 // one item at a time, so it refuses if the actor still holds another.
-func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool) (*LeaseResult, error) {
-	// Each time someone else gets there first, that is one item less to ask for.
-	return w.lease(ctx, func(ctx context.Context) (domain.WorkItemID, error) { return w.next(ctx, kind) }, 100, offline)
+//
+// If nothing is free, it tries again for as long as wait says. It does not wait
+// if there is nothing to wait for, as when all work is finished.
+func (w *WorkOps) LeaseNext(ctx context.Context, kind string, offline bool, wait time.Duration) (*LeaseResult, error) {
+	try := func(ctx context.Context) (*LeaseResult, error) {
+		// Each time someone else gets there first, that is one item less to ask for.
+		return w.lease(ctx, func(ctx context.Context) (domain.WorkItemID, error) { return w.next(ctx, kind) }, 100, offline)
+	}
+	res, err := try(ctx)
+	if wait <= 0 || !errors.As(err, new(*NothingFreeError)) {
+		return res, err
+	}
+	w.notify("Nothing is free yet; waiting for up to %s.", wait)
+	deadline := time.Now().Add(wait)
+	for {
+		// Not all at the same moment, where many wait.
+		pause := nextPollEvery + rand.N(nextPollEvery/2)
+		if left := time.Until(deadline); left <= 0 {
+			return nil, err
+		} else if pause > left {
+			pause = left
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
+		}
+		tryCtx, cancel := context.WithDeadline(ctx, deadline.Add(refreshPatience))
+		res, err = try(tryCtx)
+		cancel()
+		// The server may be away for a moment: that is no reason to stop.
+		if !errors.As(err, new(*NothingFreeError)) && !errors.As(err, new(*unreachableError)) {
+			return res, err
+		}
+	}
 }
+
+// How often LeaseNext looks again while it waits.
+const nextPollEvery = 2 * time.Second
+
+// NothingFreeError means that there is unfinished work, but none to pick up now.
+type NothingFreeError struct{ msg string }
+
+func (e *NothingFreeError) Error() string { return e.msg }
 
 // picker chooses the item to lease.
 type picker func(context.Context) (domain.WorkItemID, error)
@@ -876,7 +917,7 @@ func (w *WorkOps) next(ctx context.Context, kind string) (domain.WorkItemID, err
 	if others > 0 {
 		text += fmt.Sprintf(", %d meant for others", others)
 	}
-	return "", errors.New(text + ". Try again later; see who and what with: dits work list")
+	return "", &NothingFreeError{text + ". See who and what with: dits work list"}
 }
 
 func (w *WorkOps) leaseHere(ctx context.Context, pick picker) (*LeaseResult, error) {

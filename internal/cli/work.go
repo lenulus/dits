@@ -21,13 +21,14 @@ var workCmd = &cobra.Command{
 
 To work on an item:
   dits work inbox                          what is waiting on you
-  dits work lease --next                   claim the most important item that is free, and see it
+  dits work lease --next --wait            claim the most important item that is free, and see it;
+                                           if none is, wait up to 100s for one
   dits work ready                          or choose: what you can pick up, most important first
   dits work lease ACME-1                   and claim it (see: dits work lease --help)
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
   dits work complete ACME-1 "what I did"   finish and close it; or: dits work fail ACME-1 "why"
-  dits sync                                send the rest, such as new items and comments, if there is a server`,
+  dits sync                                send new items and comments, if there is a server; the commands above sync by themselves`,
 }
 
 // --- Helpers ---
@@ -181,7 +182,7 @@ var workReadyCmd = &cobra.Command{
 		if limit > 0 && limit < found {
 			ready = ready[:limit]
 		}
-		empty := "Nothing is ready, but there is unfinished work. See what it waits for with: dits work list"
+		empty := "Nothing is ready, but there is unfinished work. Wait for an item with: dits work lease --next --wait. See what is in the way with: dits work list"
 		if len(items) == 0 {
 			empty = "Nothing is ready."
 			if kind == "" {
