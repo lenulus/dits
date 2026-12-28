@@ -752,9 +752,11 @@ Returns work items where:
 - Not blocked (no unresolved `work.blocked` event)
 - No running attempt, and no completed attempt whose result still stands (a `fail`/`partial` eval, a discard, a reopen, or an explicit status change sends the item back)
 
-This is the "what should I do next?" query for agents.
+- Every item it depends on, or is blocked by, is done; a parent also waits for its children
 
-**Note:** This is v2 baseline readiness — a query convenience, not a universal scheduler truth. It answers a narrow question ("is anything obviously preventing work from starting?"), not a complete planning predicate. Future versions may evolve this into policy-driven readiness that also considers dependency satisfaction, required review completion, missing artifacts, and lease policy constraints.
+Items come back in the order to do them: highest priority first, then oldest. This is the "what should I do next?" query for agents.
+
+**Note:** This is v2 baseline readiness — a query convenience, not a universal scheduler truth. It answers a narrow question ("is anything obviously preventing work from starting?"), not a complete planning predicate. Future versions may evolve this into policy-driven readiness that also considers required review completion, missing artifacts, and lease policy constraints.
 
 ---
 

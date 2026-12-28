@@ -279,7 +279,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			"role/role_actor, taxonomy/node, alignment, limit/offset)."),
 		mcp.WithString("status", mcp.Description("Filter by status")),
 		mcp.WithString("kind", mcp.Description("Filter by kind")),
-		mcp.WithBoolean("ready", mcp.Description("Only items that are ready (unleased, unblocked, open, and not already completed)")),
+		mcp.WithBoolean("ready", mcp.Description("Only items that can be picked up now, most important first: open, not leased, blocked or already completed, and with every dependency (and, for a parent, every child) done")),
 		mcp.WithString("claimed_by", mcp.Description("Filter by lease holder actor ID")),
 		mcp.WithBoolean("blocked", mcp.Description("Filter by blocked state")),
 		mcp.WithBoolean("include_closed", mcp.Description("Include closed items")),
@@ -314,25 +314,17 @@ func registerTools(s *server.MCPServer, cfg Config) {
 		node := req.GetString("node", "")
 		alignment := req.GetString("alignment", "")
 
-		// When ready=true, defer to the canonical domain.IsReady contract
-		// (blocked + leased + running-attempt + open-status checks). The
-		// inline filter this used to do was a strict subset and could
-		// drift from the v2 list endpoint's definition.
-		var openStatuses []string
 		if ready {
-			meta, err := w.LoadMeta(ctx)
+			q, err := w.Queue(ctx)
 			if err != nil {
 				return errResult(err)
 			}
-			openStatuses = meta.OpenStatuses()
+			items = q.Ready(items)
 		}
 
 		var out []domain.WorkItem
 		for i := range items {
 			wi := items[i]
-			if ready && !domain.IsReady(&wi, openStatuses) {
-				continue
-			}
 			if claimedBy != "" {
 				if wi.LeaseHolder == nil || string(*wi.LeaseHolder) != claimedBy {
 					continue
@@ -507,25 +499,64 @@ func registerTools(s *server.MCPServer, cfg Config) {
 
 	// ---------- Mutating tools ----------
 
+	s.AddTool(mcp.NewTool("dits_work_inbox",
+		mcp.WithDescription("List what is waiting on you: handoffs to you, plans and reviews to answer, and unfinished items you have leased or are assigned."),
+		readOnly(),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		q, err := w.Queue(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		out := []map[string]any{}
+		for _, a := range q.Asks(w.ActorID()) {
+			out = append(out, map[string]any{
+				"id": a.Item.SharedID, "title": a.Item.Title, "kind": a.Kind, "ref": a.ID, "from": a.From, "text": a.Text, "body": a.Body,
+			})
+		}
+		return jsonResult(map[string]any{"inbox": out, "count": len(out)})
+	}))
+
 	s.AddTool(mcp.NewTool("dits_work_create",
 		mcp.WithDescription("Create a new work item."),
 		mcp.WithString("title", mcp.Required()),
 		mcp.WithString("body"),
 		mcp.WithString("kind", mcp.DefaultString("task")),
 		mcp.WithArray("labels", mcp.WithStringItems()),
+		mcp.WithString("priority", mcp.Description("e.g. low, medium, high, critical")),
+		mcp.WithString("parent", mcp.Description("ID of the item this is part of")),
+		mcp.WithArray("depends_on", mcp.WithStringItems(), mcp.Description("IDs of items that must be done first")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		res, err := w.CreateWorkItem(ctx,
-			req.GetString("kind", "task"),
-			req.GetString("title", ""),
-			req.GetString("body", ""),
-			req.GetStringSlice("labels", nil),
-		)
+		res, err := w.Create(ctx, workops.CreateInput{
+			Kind:      req.GetString("kind", "task"),
+			Title:     req.GetString("title", ""),
+			Body:      req.GetString("body", ""),
+			Labels:    req.GetStringSlice("labels", nil),
+			Priority:  req.GetString("priority", ""),
+			Parent:    req.GetString("parent", ""),
+			DependsOn: req.GetStringSlice("depends_on", nil),
+		})
 		if err != nil {
 			return errResult(err)
 		}
 		return jsonResult(map[string]any{
 			"work_item": res.WorkItem, "shared_id": res.SharedID,
 		})
+	}))
+
+	s.AddTool(mcp.NewTool("dits_work_priority",
+		mcp.WithDescription("Change a work item's priority."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithString("priority", mcp.Required(), mcp.Description("e.g. low, medium, high, critical")),
+	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, errR, _ := resolveID(ctx, w, req)
+		if errR != nil {
+			return errR, nil
+		}
+		wi, err := w.SetPriority(ctx, id, req.GetString("priority", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(wi)
 	}))
 
 	s.AddTool(mcp.NewTool("dits_work_lease",

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/lenulus/pf/internal/domain"
 	"github.com/lenulus/pf/internal/store"
@@ -24,9 +25,11 @@ type SyncResult struct {
 	NewSharedIDs int    `json:"new_shared_ids"`
 	// Renumbered lists local items whose provisional shared ID was replaced.
 	// The old ID may now refer to a different work item.
-	Renumbered      []store.SharedIDChange `json:"renumbered,omitempty"`
-	BlobsUploaded   int                    `json:"blobs_uploaded"`
-	BlobsDownloaded int                    `json:"blobs_downloaded"`
+	Renumbered []store.SharedIDChange `json:"renumbered,omitempty"`
+	// Received lists the items that pulled events changed.
+	Received        []domain.WorkItemID `json:"-"`
+	BlobsUploaded   int                 `json:"blobs_uploaded"`
+	BlobsDownloaded int                 `json:"blobs_downloaded"`
 }
 
 // Sync runs one push/pull cycle against the configured (or supplied) remote.
@@ -77,6 +80,11 @@ func (w *WorkOps) Sync(ctx context.Context, serverURL string) (*SyncResult, erro
 		ServerURL: serverURL,
 		Pushed:    len(req.Events),
 		Pulled:    len(resp.Events),
+	}
+	for _, e := range resp.Events {
+		if e.WorkItemID != "" && !slices.Contains(result.Received, e.WorkItemID) {
+			result.Received = append(result.Received, e.WorkItemID)
+		}
 	}
 	for _, c := range changes {
 		if c.Old == "" {
