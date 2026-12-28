@@ -48,6 +48,7 @@ release:
 		echo "==> building $$os/$$arch"; \
 		out=$(DIST_DIR)/$$os-$$arch; \
 		mkdir -p $$out; \
+		cp LICENSE $$out/; \
 		ext=""; \
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -o $$out/dits$$ext ./cmd/dits; \

@@ -108,4 +108,4 @@ Claude Code under [`integrations/claude-code/`](integrations/claude-code/).
 
 ## License
 
-See LICENSE file.
+[MIT](LICENSE)
