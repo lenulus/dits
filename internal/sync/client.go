@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/lenulus/pf/internal/logging"
 )
 
 // Client handles HTTP communication with the sync server.
@@ -58,6 +60,9 @@ func (c *Client) Do(ctx context.Context, method, path, contentType string, body 
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if id := logging.RequestIDFromContext(ctx); id != "" {
+		req.Header.Set("X-Request-Id", id)
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)

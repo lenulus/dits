@@ -70,6 +70,7 @@ var rootCmd = &cobra.Command{
 		if !cmd.Flags().Changed("log-level") {
 			cliLogger = slog.New(withoutRejections{cliLogger.Handler()})
 		}
+		cmd.SetContext(logging.WithRequestID(cmd.Context(), logging.NewRequestID()))
 		return nil
 	},
 }

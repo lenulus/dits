@@ -14,12 +14,16 @@ package logging
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/oklog/ulid/v2"
 )
 
 // LevelTrace is below slog.LevelDebug. The plan reserves it for wire-level
@@ -41,6 +45,12 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, requestIDKey, id)
+}
+
+// NewRequestID returns an ID for one command or tool call. It goes along with
+// requests to the server, so that all log lines about it can be found.
+func NewRequestID() string {
+	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
 }
 
 // RequestIDFromContext returns the request ID stored on ctx, or "".

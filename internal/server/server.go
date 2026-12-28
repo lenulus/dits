@@ -44,7 +44,8 @@ func New(db store.DB, blobs blob.Store, logger *slog.Logger) *Server {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.RequestID)
+	r.Use(middleware.RequestID) // from X-Request-Id, which our clients send
+	r.Use(logRequestID)
 	r.Use(s.requireToken)
 
 	// v1 protocol endpoints (sync, blobs)
@@ -141,6 +142,14 @@ func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, most int64, v 
 	return false
 }
 
+// logRequestID puts the request ID on every log line about a request, so that
+// they can be found together with those of the client.
+func logRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(logging.WithRequestID(r.Context(), middleware.GetReqID(r.Context()))))
+	})
+}
+
 // --- Sync ---
 
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
@@ -149,11 +158,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Promote chi's RequestID into the logging-package context key so the
-	// shared ContextHandler emits it as request_id on every record. Lets
-	// a single ULID grep stitch worker MCP log + judge MCP log + this
-	// server's log together for one round-trip.
-	ctx := logging.WithRequestID(r.Context(), middleware.GetReqID(r.Context()))
+	ctx := r.Context()
 
 	s.logger.InfoContext(ctx, "sync request",
 		slog.String("node_id", string(req.NodeID)),
@@ -198,7 +203,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, maxOtherBytes, &req) {
 		return
 	}
-	ctx := logging.WithRequestID(r.Context(), middleware.GetReqID(r.Context()))
+	ctx := r.Context()
 	s.syncLock.Lock()
 	err := s.engine.HandleClaim(ctx, req)
 	s.syncLock.Unlock()

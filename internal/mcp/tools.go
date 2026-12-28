@@ -3,7 +3,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -17,16 +16,7 @@ import (
 	"github.com/lenulus/pf/internal/workops"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
-	"github.com/oklog/ulid/v2"
 )
-
-// newRequestID returns a fresh ULID string used as the per-tool-call
-// request identifier. Threaded through context.Context so workops and
-// store-level log lines tagged with the same id reconstruct one Claude
-// Code action across the stack.
-func newRequestID() string {
-	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
-}
 
 // argKeys returns a sorted slice of argument keys, used at INFO so we can
 // see "what fields were passed" without logging the values themselves.
@@ -164,7 +154,7 @@ type handler func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolReque
 func withOps(cfg Config, h handler) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		logger := cfg.logger()
-		reqID := newRequestID()
+		reqID := logging.NewRequestID()
 		ctx = logging.WithRequestID(ctx, reqID)
 
 		toolName := req.Params.Name
