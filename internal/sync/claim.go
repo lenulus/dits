@@ -81,10 +81,22 @@ func (e *Engine) HandleClaim(ctx context.Context, req ClaimRequest) error {
 	if err != nil {
 		return err
 	}
-	slices.Sort(heads)
-	known := slices.Sorted(slices.Values(req.Events[0].ParentEventIDs))
-	if len(heads) == 0 || !slices.Equal(heads, known) {
+	if len(heads) == 0 {
 		return ErrClaimStale
+	}
+	for _, h := range heads {
+		if !slices.Contains(req.Events[0].ParentEventIDs, h) {
+			return ErrClaimStale
+		}
+	}
+	// Nor may it have changes that are not here yet. Older clients
+	// also name older events as parents: those are known, and do no harm.
+	for _, p := range req.Events[0].ParentEventIDs {
+		if evt, err := e.db.GetEvent(ctx, p); err != nil {
+			return err
+		} else if evt == nil || evt.WorkItemID != id {
+			return ErrClaimStale
+		}
 	}
 
 	wi, err := e.db.GetWorkItem(ctx, id)

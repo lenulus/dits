@@ -561,3 +561,60 @@ func TestSync_ItemCreatedDuringSync(t *testing.T) {
 	b.sync(server)
 	assert.Equal(t, sharedIDs(t, server), sharedIDs(t, b.db))
 }
+
+// chain adds n comments to an item, each following the one before.
+func (c syncClient) chain(id domain.WorkItemID, n int) {
+	ctx := context.Background()
+	for range n {
+		heads, err := c.db.GetHeads(ctx, id)
+		require.NoError(c.t, err)
+		require.NoError(c.t, c.db.AppendEvents(ctx, []domain.Event{commentEvent(id, heads, "x", "actor_a", time.Now())}))
+	}
+}
+
+func TestSync_SendsOnlyWhatIsMissing(t *testing.T) {
+	ctx := context.Background()
+	server := setupDB(t, "server")
+	a := syncClient{t, setupDB(t, "a"), "a"}
+	b := syncClient{t, setupDB(t, "b"), "b"}
+	heads := func(want int) {
+		t.Helper()
+		for _, db := range []*sqlite.Store{server, a.db} {
+			got, err := db.GetHeads(ctx, "wrk_1")
+			require.NoError(t, err)
+			assert.Len(t, got, want)
+		}
+	}
+	exchange := func(c syncClient) (pushed, pulled int) {
+		t.Helper()
+		req, err := dsync.NewEngine(c.db).BuildSyncRequest(ctx, c.node, "TEST", "server")
+		require.NoError(t, err)
+		resp, err := dsync.NewEngine(server).HandleSync(ctx, *req)
+		require.NoError(t, err)
+		require.NoError(t, dsync.NewEngine(c.db).ApplySync(ctx, resp, "server"))
+		return len(req.Events), len(resp.Events)
+	}
+	is := func(c syncClient, wantPushed, wantPulled int) {
+		t.Helper()
+		pushed, pulled := exchange(c)
+		assert.Equal(t, []int{wantPushed, wantPulled}, []int{pushed, pulled}, "pushed and pulled")
+	}
+
+	a.create("wrk_1", time.Now())
+	a.chain("wrk_1", 5)
+	is(a, 6, 0)
+	heads(1)
+	is(a, 0, 0)
+	is(b, 0, 6)
+
+	// Both go on from the same point.
+	a.chain("wrk_1", 1)
+	b.chain("wrk_1", 1)
+	is(a, 1, 0)
+	is(b, 1, 1)
+	is(a, 0, 1)
+	heads(2)
+	a.chain("wrk_1", 1)
+	is(a, 1, 0)
+	heads(1)
+}

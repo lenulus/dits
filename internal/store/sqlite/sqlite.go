@@ -93,7 +93,8 @@ func (s *Store) migrate() error {
 //	3: failed_attempt
 //	4: when each review was completed
 //	5: attempt summaries
-const derivedStateVersion = 5
+//	6: dag_heads without events that others follow
+const derivedStateVersion = 6
 
 func (s *Store) backfill() error {
 	var version int
@@ -105,6 +106,9 @@ func (s *Store) backfill() error {
 	}
 
 	ctx := context.Background()
+	if err := s.repairHeads(ctx); err != nil {
+		return err
+	}
 	items, err := s.ListWorkItems(ctx, store.WorkItemFilter{})
 	if err != nil {
 		return err
@@ -124,6 +128,27 @@ func (s *Store) backfill() error {
 	}
 	_, err = s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, derivedStateVersion))
 	return err
+}
+
+// repairHeads computes the heads anew from the events.
+func (s *Store) repairHeads(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dag_heads`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO dag_heads (work_item_id, event_id)
+		 SELECT work_item_id, id FROM events e
+		 WHERE NOT EXISTS (
+		     SELECT 1 FROM event_parents p JOIN events c ON c.id = p.event_id
+		     WHERE p.parent_id = e.id AND c.work_item_id = e.work_item_id)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) addColumnIfNotExists(table, column, colType string) {
@@ -187,7 +212,9 @@ func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
 			}
 		}
 
-		// Update DAG heads: remove parents from heads, add this event.
+		// Update DAG heads: remove parents from heads, and add this event
+		// unless something here already follows it. Events can come in any
+		// order, and more than once.
 		if len(e.ParentEventIDs) > 0 {
 			placeholders := make([]string, len(e.ParentEventIDs))
 			args := []any{string(e.WorkItemID)}
@@ -206,8 +233,11 @@ func (s *Store) AppendEvents(ctx context.Context, events []domain.Event) error {
 		}
 
 		_, err = tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO dag_heads (work_item_id, event_id) VALUES (?, ?)`,
-			e.WorkItemID, e.ID,
+			`INSERT OR IGNORE INTO dag_heads (work_item_id, event_id)
+			 SELECT ?, ? WHERE NOT EXISTS (
+			     SELECT 1 FROM event_parents p JOIN events c ON c.id = p.event_id
+			     WHERE p.parent_id = ? AND c.work_item_id = ?)`,
+			e.WorkItemID, e.ID, e.ID, e.WorkItemID,
 		)
 		if err != nil {
 			return fmt.Errorf("inserting head: %w", err)

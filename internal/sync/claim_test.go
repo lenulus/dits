@@ -53,4 +53,6 @@ func TestHandleClaim(t *testing.T) {
 	require.NoError(t, claim(alice, granted))
 	require.ErrorIs(t, claim(bob, lease(bob, item.ID)), dsync.ErrClaimStale)
 	require.ErrorContains(t, claim(bob, lease(bob, granted.ID)), "already leased")
+	require.ErrorContains(t, claim(bob, lease(bob, item.ID, granted.ID)), "already leased", "older clients name superseded events too")
+	require.ErrorIs(t, claim(bob, lease(bob, granted.ID, "evt_other")), dsync.ErrClaimStale)
 }

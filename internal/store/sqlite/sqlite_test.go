@@ -790,3 +790,45 @@ func TestOpen_BackfillsCompletedAttempt(t *testing.T) {
 	assert.Equal(t, domain.AttemptID("atp_1"), *got.CompletedAttempt)
 	assert.Equal(t, domain.SharedID("PROJ-1"), got.SharedID)
 }
+
+// Events can come in any order, and again.
+func TestHeads_AnyOrder(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	e1 := makeEvent("wrk_1", domain.EventWorkCreated, nil, "a", now, domain.WorkCreatedPayload{Title: "T", Kind: "task"})
+	e2 := makeEvent("wrk_1", domain.EventWorkCommented, []domain.EventID{e1.ID}, "a", now, domain.CommentPayload{Body: "2"})
+	e3 := makeEvent("wrk_1", domain.EventWorkCommented, []domain.EventID{e2.ID}, "a", now, domain.CommentPayload{Body: "3"})
+	other := makeEvent("wrk_2", domain.EventWorkCommented, []domain.EventID{e3.ID}, "a", now, domain.CommentPayload{Body: "elsewhere"})
+	for _, batch := range [][]domain.Event{{other}, {e3, e2, e1}, {e1, e2}, {e2}} {
+		require.NoError(t, db.AppendEvents(ctx, batch))
+	}
+	heads, err := db.GetHeads(ctx, "wrk_1")
+	require.NoError(t, err)
+	assert.Equal(t, []domain.EventID{e3.ID}, heads)
+}
+
+func TestOpen_RepairsHeads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sqlite.Open(path)
+	require.NoError(t, err)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	e1 := makeEvent("wrk_1", domain.EventWorkCreated, nil, "a", now, domain.WorkCreatedPayload{Title: "T", Kind: "task"})
+	e2 := makeEvent("wrk_1", domain.EventWorkCommented, []domain.EventID{e1.ID}, "a", now, domain.CommentPayload{Body: "2"})
+	require.NoError(t, db.AppendEvents(ctx, []domain.Event{e1, e2}))
+	require.NoError(t, db.Close())
+
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = raw.Exec(`INSERT INTO dag_heads VALUES ('wrk_1', ?); PRAGMA user_version = 5`, e1.ID)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	db, err = sqlite.Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	heads, err := db.GetHeads(ctx, "wrk_1")
+	require.NoError(t, err)
+	assert.Equal(t, []domain.EventID{e2.ID}, heads)
+}

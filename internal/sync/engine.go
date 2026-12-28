@@ -280,56 +280,67 @@ func (e *Engine) BuildSyncRequest(ctx context.Context, nodeID domain.NodeID, pro
 	}, nil
 }
 
-// findMissingEvents does a BFS backward from fromHeads, stopping at knownHeads.
+// findMissingEvents returns the events up to fromHeads that someone who has
+// knownHeads, and so all that came before those, lacks. Parents come first.
 func (e *Engine) findMissingEvents(ctx context.Context, fromHeads, knownHeads []domain.EventID) ([]domain.Event, error) {
-	if len(fromHeads) == 0 {
-		return nil, nil
-	}
-
-	knownSet := make(map[domain.EventID]struct{}, len(knownHeads))
+	known := make(map[domain.EventID]bool, len(knownHeads))
 	for _, h := range knownHeads {
-		knownSet[h] = struct{}{}
+		known[h] = true
 	}
-
-	visited := make(map[domain.EventID]struct{})
-	queue := make([]domain.EventID, 0, len(fromHeads))
-	var result []domain.Event
-
+	var items []domain.WorkItemID // with something new, in order
+	from := make(map[domain.WorkItemID][]domain.EventID)
 	for _, h := range fromHeads {
-		if _, ok := knownSet[h]; !ok {
-			if _, ok := visited[h]; !ok {
-				queue = append(queue, h)
-				visited[h] = struct{}{}
-			}
+		if known[h] {
+			continue
 		}
-	}
-
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-
-		event, err := e.db.GetEvent(ctx, curr)
+		event, err := e.db.GetEvent(ctx, h)
 		if err != nil {
-			return nil, fmt.Errorf("getting event %s: %w", curr, err)
+			return nil, fmt.Errorf("getting event %s: %w", h, err)
 		}
 		if event == nil {
 			continue
 		}
-
-		result = append(result, *event)
-
-		for _, pid := range event.ParentEventIDs {
-			if _, ok := knownSet[pid]; ok {
-				continue
-			}
-			if _, ok := visited[pid]; ok {
-				continue
-			}
-			visited[pid] = struct{}{}
-			queue = append(queue, pid)
+		if from[event.WorkItemID] == nil {
+			items = append(items, event.WorkItemID)
 		}
+		from[event.WorkItemID] = append(from[event.WorkItemID], h)
 	}
 
+	var result []domain.Event
+	for _, id := range items {
+		events, err := e.db.GetEventsForWorkItem(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("getting events of %s: %w", id, err)
+		}
+		byID := make(map[domain.EventID]*domain.Event, len(events))
+		var have []domain.EventID
+		for i := range events {
+			byID[events[i].ID] = &events[i]
+			if known[events[i].ID] {
+				have = append(have, events[i].ID)
+			}
+		}
+		// walk marks the events and all that came before them, as far as they
+		// are not in without.
+		walk := func(ids []domain.EventID, without map[domain.EventID]bool) map[domain.EventID]bool {
+			seen := make(map[domain.EventID]bool)
+			for len(ids) > 0 {
+				id := ids[len(ids)-1]
+				ids = ids[:len(ids)-1]
+				if evt := byID[id]; evt != nil && !seen[id] && !without[id] {
+					seen[id] = true
+					ids = append(ids, evt.ParentEventIDs...)
+				}
+			}
+			return seen
+		}
+		missing := walk(from[id], walk(have, nil))
+		for _, evt := range domain.CausalOrder(events) {
+			if missing[evt.ID] {
+				result = append(result, evt)
+			}
+		}
+	}
 	return result, nil
 }
 
