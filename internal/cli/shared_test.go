@@ -227,12 +227,26 @@ func TestShowingItemsDoesNotWaitForASlowServer(t *testing.T) {
 	slow = true
 	defer close(stop)
 	start := time.Now()
-	if _, errOut, err := p.run("work", "ready"); err != nil || !strings.Contains(errOut, "out of date") {
-		t.Errorf("ready: %v %s", err, errOut)
+	// Without the server, nobody knows whether there is new work: not 4.
+	if out := p.exits(3, "work", "ready"); !strings.Contains(out, "out of date") {
+		t.Errorf("ready: %s", out)
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("waited %s", d)
 	}
+	p.exits(4, "work", "ready", "--offline")
+}
+
+func TestExitStatusWithoutTheServer(t *testing.T) {
+	ts := newServer(t, nil)
+	p := joined(t, ts.URL)
+	p.exits(4, "work", "ready")
+	p.exits(4, "work", "list")
+	ts.Close()
+	p.exits(3, "work", "ready")
+	p.exits(3, "work", "list")
+	p.exits(1, "work", "lease", "--next")
+	p.exits(1, "work", "lease", "--next", "--wait")
 }
 
 // Agents that ask at the same moment must all get work, and each their own.

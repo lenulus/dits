@@ -18,7 +18,7 @@ var workInboxCmd = &cobra.Command{
 	SuggestFor: []string{"mine", "pending", "waiting", "todo"},
 	Args:       cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		w, err := openFresh(cmd)
+		w, _, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}

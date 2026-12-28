@@ -8,6 +8,17 @@ dits [command]
 
 DITS is a local-first, event-sourced distributed coordination system.
 
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 0 | It worked. For `work ready`: something is ready |
+| 1 | It failed; standard error says why |
+| 3 | Nothing is ready yet, but there is unfinished work (`work ready`, `work lease --next`) |
+| 4 | There is no unfinished work, so nothing to wait for (`work ready`, `work list`, `work lease --next`) |
+
+With `--kind`, 3 and 4 are about that kind only. An item that is done but still needs a review is unfinished. `work list` gives 4 only without `--all` and `--status`. If the server does not answer and all work known here is finished, `ready` and `list` give 3, not 4, as there may be new work. With 3 and 4, `ready` and `list` still write their message, or `[]` with `--json`, to standard output.
+
 ### Several agents in one project
 
 Any number of commands can run at once; writes wait for each other. To keep agents apart, each needs an identity:

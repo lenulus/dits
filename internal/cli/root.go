@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -99,10 +100,42 @@ func Execute() {
 	rootCmd.SetHelpFunc(helpOrUnknown(rootCmd.HelpFunc()))
 	groupWorkCommands()
 	setUpErrors(rootCmd)
-	if err := rootCmd.Execute(); err != nil {
+	err := rootCmd.Execute()
+	var status exitStatus
+	if err != nil && !errors.As(err, &status) {
 		fmt.Fprintln(os.Stderr, errorText(err))
-		os.Exit(1)
 	}
+	if code := exitCode(err); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// Exit statuses that tell a script, without reading the text, whether to go on
+// waiting for work.
+const (
+	exitNoneReady = 3 // there is unfinished work, but none to pick up now
+	exitAllDone   = 4 // there is no unfinished work
+)
+
+// exitStatus ends a command with that status, when it has said all there is
+// to say itself.
+type exitStatus int
+
+func (s exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
+
+func exitCode(err error) int {
+	var status exitStatus
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &status):
+		return int(status)
+	case errors.As(err, new(*workops.NothingFreeError)):
+		return exitNoneReady
+	case errors.As(err, new(*workops.AllDoneError)):
+		return exitAllDone
+	}
+	return 1
 }
 
 func init() {

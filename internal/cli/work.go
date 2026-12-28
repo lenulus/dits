@@ -28,7 +28,9 @@ To work on an item:
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
   dits work complete ACME-1 "what I did"   finish and close it; or: dits work fail ACME-1 "why"
-  dits sync                                send new items and comments, if there is a server; the commands above sync by themselves`,
+  dits sync                                send new items and comments, if there is a server; the commands above sync by themselves
+
+In scripts: ready and lease --next end with exit status 3 if nothing is free yet, and 4 if all work is finished.`,
 }
 
 // --- Helpers ---
@@ -44,16 +46,29 @@ func openWorkOps() (*workops.WorkOps, error) {
 }
 
 // openFresh is openWorkOps for commands that show things: it gets the latest
-// from the server first, unless the user does not want that.
-func openFresh(cmd *cobra.Command) (*workops.WorkOps, error) {
-	w, err := openWorkOps()
-	if err != nil {
-		return nil, err
+// from the server first, unless the user does not want that. If the server
+// does not answer, stale is true.
+func openFresh(cmd *cobra.Command) (w *workops.WorkOps, stale bool, err error) {
+	if w, err = openWorkOps(); err != nil {
+		return nil, false, err
 	}
 	if offline, _ := cmd.Flags().GetBool("offline"); !offline {
-		w.Refresh(cmd.Context())
+		stale = !w.Refresh(cmd.Context())
 	}
-	return w, nil
+	return w, stale, nil
+}
+
+// noWork is the exit status for a list of items without any to do.
+func noWork(q *domain.Queue, items []domain.WorkItem, stale bool) error {
+	for i := range items {
+		if !q.IsDone(&items[i]) {
+			return exitStatus(exitNoneReady)
+		}
+	}
+	if stale { // there may be new work: do not send anyone home
+		return exitStatus(exitNoneReady)
+	}
+	return exitStatus(exitAllDone)
 }
 
 func offlineFlag(cmds ...*cobra.Command) {
@@ -113,9 +128,10 @@ func noneOpen(q *domain.Queue) string {
 var workListCmd = &cobra.Command{
 	Use:     "list",
 	Short:   "List work items",
+	Long:    "List the work items that are not closed, and who has them or what they wait for.\n\nThe exit status is 4 if all work is finished, unless you ask for closed items or for a status.",
 	Aliases: []string{"ls"},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		w, err := openFresh(cmd)
+		w, stale, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}
@@ -146,7 +162,13 @@ var workListCmd = &cobra.Command{
 		if status == "" && kind == "" && !all {
 			empty = noneOpen(q)
 		}
-		return printItems(cmd, w, q, items, empty)
+		if err := printItems(cmd, w, q, items, empty); err != nil {
+			return err
+		}
+		if status == "" && !all && !slices.ContainsFunc(items, func(wi domain.WorkItem) bool { return !q.IsDone(&wi) }) {
+			return noWork(q, items, stale)
+		}
+		return nil
 	},
 }
 
@@ -154,13 +176,13 @@ var workReadyCmd = &cobra.Command{
 	Use:   "ready",
 	Short: "List the items you can pick up now, most important first",
 	Long: "List the items you can pick up now, in the order to do them: highest priority first, then those that hold up others, then oldest. An item counts as urgent as the most urgent one it holds up. Left out are items that are blocked, leased, " +
-		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.\n\nEach item comes with its description and what else is known about it, so you can choose and start without opening them all.",
+		"already completed or failed for good, and items waiting for others: those they depend on or, for a parent, its children.\n\nEach item comes with its description and what else is known about it, so you can choose and start without opening them all.\n\nThe exit status is 0 if something is ready, 3 if nothing is ready yet, and 4 if there is no unfinished work, so nothing to wait for.",
 	SuggestFor: []string{"next", "available", "todo"},
 	Args:       cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		kind, _ := cmd.Flags().GetString("kind")
 		limit, _ := cmd.Flags().GetInt("limit")
-		w, err := openFresh(cmd)
+		w, stale, err := openFresh(cmd)
 		if err != nil {
 			return err
 		}
@@ -174,6 +196,8 @@ var workReadyCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		// Some workflows end otherwise than by closing.
+		items = slices.DeleteFunc(items, func(wi domain.WorkItem) bool { return q.IsDone(&wi) })
 		ready := q.Ready(items)
 		found := len(ready)
 		if !cmd.Flags().Changed("limit") && !jsonOutput(cmd) {
@@ -190,7 +214,13 @@ var workReadyCmd = &cobra.Command{
 			}
 		}
 		if jsonOutput(cmd) || found == 0 {
-			return printItems(cmd, w, q, ready, empty)
+			if err := printItems(cmd, w, q, ready, empty); err != nil {
+				return err
+			}
+			if found == 0 {
+				return noWork(q, items, stale)
+			}
+			return nil
 		}
 		return printReady(ctx, w, q, items, ready, found)
 	},

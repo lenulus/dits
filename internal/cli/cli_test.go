@@ -75,6 +75,26 @@ func (p cliProject) fails(args ...string) string {
 	return errOut
 }
 
+// exits runs a command that must end with the given status. It returns all output.
+func (p cliProject) exits(status int, args ...string) string {
+	p.t.Helper()
+	out, errOut, err := p.run(args...)
+	got := 0
+	var e *exec.ExitError
+	if errors.As(err, &e) {
+		got = e.ExitCode()
+	} else if err != nil {
+		p.t.Fatal(err)
+	}
+	if got != status {
+		p.t.Errorf("dits %s: exit status %d, want %d: %s%s", strings.Join(args, " "), got, status, out, errOut)
+	}
+	if strings.Contains(errOut, "exit status") {
+		p.t.Errorf("dits %s: %s", strings.Join(args, " "), errOut)
+	}
+	return out + errOut
+}
+
 func TestUnknownCommandsFail(t *testing.T) {
 	p := newProject(t)
 	for _, tc := range []struct {
@@ -215,7 +235,7 @@ func TestJSONOutput(t *testing.T) {
 	if out := p.ok("work", "show", "ACME-1", "--json"); strings.Contains(out, "null") || strings.Contains(out, "[]") || !strings.Contains(out, `"Blocked": false`) {
 		t.Errorf("show has empty fields: %s", out)
 	}
-	if out := p.ok("work", "list", "--kind", "plan", "--json"); out != "[]\n" {
+	if out := p.exits(4, "work", "list", "--kind", "plan", "--json"); out != "[]\n" {
 		t.Errorf("empty list: %q", out)
 	}
 }
@@ -447,7 +467,7 @@ func TestInterruptedWorkIsFoundAgain(t *testing.T) {
 		t.Errorf("lease: %s", out)
 	}
 	p.ok("work", "complete", "ACME-1", "Fixed")
-	if out := p.ok("work", "ready"); !strings.Contains(out, "every item is finished") {
+	if out := p.exits(4, "work", "ready"); !strings.Contains(out, "every item is finished") {
 		t.Errorf("ready: %s", out)
 	}
 }
@@ -585,20 +605,37 @@ func TestAgentsInOneFolder(t *testing.T) {
 // Agents wait while others work, so they must be told when all is finished.
 func TestSaysWhenAllIsFinished(t *testing.T) {
 	p := newProject(t)
-	says := func(want string, args ...string) {
+	says := func(status int, want string, args ...string) {
 		t.Helper()
-		if out := p.ok(args...); !strings.Contains(out, want) {
+		if out := p.exits(status, args...); !strings.Contains(out, want) {
 			t.Errorf("%v: %s", args, out)
 		}
 	}
-	says("No work items yet", "work", "ready")
+	says(4, "No work items yet", "work", "ready")
+	says(4, "No work items yet", "work", "list")
 	p.ok("work", "create", "T")
+	says(0, "ACME-1", "work", "ready")
+	says(4, "Nothing is ready", "work", "ready", "--kind", "issue")
+	says(4, "No work items found", "work", "list", "--kind", "issue")
 	p.ok("work", "lease", "ACME-1")
-	says("unfinished work", "work", "ready")
+	says(3, "unfinished work", "work", "ready")
+	says(3, "[]", "work", "ready", "--json")
+	says(0, "ACME-1", "work", "list")
+	says(3, "nothing is free now", "--as", "w2", "work", "lease", "--next")
+	says(3, "waited 1s", "--as", "w2", "work", "lease", "--next", "--wait=1s")
+	says(1, "you still hold", "work", "lease", "--next")
+	p.ok("work", "start", "ACME-1")
+	p.ok("work", "complete", "ACME-1", "done", "--keep-open")
+	says(3, "unfinished work", "work", "ready")
+	says(3, "nothing is free now", "work", "lease", "--next")
 	p.ok("work", "close", "ACME-1")
-	says("every item is finished (1 in all)", "work", "ready")
-	says("every item is finished (1 in all)", "work", "list")
-	says("No work items found", "work", "list", "--kind", "bug")
+	says(4, "every item is finished (1 in all)", "work", "ready")
+	says(4, "every item is finished (1 in all)", "work", "list")
+	says(4, "[]", "work", "ready", "--json")
+	says(4, "[]", "work", "list", "--json")
+	says(4, "no unfinished work", "work", "lease", "--next", "--wait")
+	says(0, "ACME-1", "work", "list", "--all")
+	says(0, "No work items found", "work", "list", "--status", "blocked")
 }
 
 func TestCompleteFinishesTheItem(t *testing.T) {
@@ -738,5 +775,18 @@ func TestLeaseNextWaits(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("it went on waiting")
+	}
+}
+
+// Some kinds end otherwise than by closing: that is finished too.
+func TestExitStatusOfOtherWorkflows(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "Run it", "--kind", "execution")
+	p.exits(0, "work", "ready")
+	p.ok("work", "status", "ACME-1", "completed")
+	p.exits(4, "work", "ready")
+	p.exits(4, "work", "lease", "--next")
+	if out := p.exits(4, "work", "list"); !strings.Contains(out, "ACME-1") {
+		t.Errorf("list: %s", out)
 	}
 }

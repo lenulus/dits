@@ -126,22 +126,24 @@ func (w *WorkOps) claim(ctx context.Context, pick picker, tries int) (*LeaseResu
 }
 
 // Refresh syncs, if the project has a server, so that what is shown next is
-// what others see too. If that fails, it only says how old the copy here is.
-func (w *WorkOps) Refresh(ctx context.Context) {
+// what others see too. If that fails, it says how old the copy here is, and
+// returns false.
+func (w *WorkOps) Refresh(ctx context.Context) bool {
 	if w.Proj.Config.ServerURL == "" {
-		return
+		return true
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, shareTimeout)
 	defer cancel()
 	err := w.syncQuietly(syncCtx, refreshPatience)
 	if err == nil {
-		return
+		return true
 	}
 	age := "this machine has never synced"
 	if at, dbErr := w.Proj.DB.GetLastSync(ctx, defaultServerNodeID); dbErr == nil && !at.IsZero() {
 		age = fmt.Sprintf("last synced %s ago, at %s", max(0, time.Since(at)).Round(time.Second), at.Format(time.RFC3339))
 	}
 	w.notify("This may be out of date (%s): %v", age, err)
+	return false
 }
 
 // RefreshItem is Refresh, and then returns the item meant by ref. That is the

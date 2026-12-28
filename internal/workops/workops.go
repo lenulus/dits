@@ -868,6 +868,11 @@ type NothingFreeError struct{ msg string }
 
 func (e *NothingFreeError) Error() string { return e.msg }
 
+// AllDoneError means that there is no unfinished work, so none to wait for.
+type AllDoneError struct{ msg string }
+
+func (e *AllDoneError) Error() string { return e.msg }
+
 // picker chooses the item to lease.
 type picker func(context.Context) (domain.WorkItemID, error)
 
@@ -910,7 +915,7 @@ func (w *WorkOps) next(ctx context.Context, kind string) (domain.WorkItemID, err
 		of = " of kind " + kind
 	}
 	if len(open) == 0 {
-		return "", fmt.Errorf("there is no unfinished work%s, so nothing to wait for", of)
+		return "", &AllDoneError{fmt.Sprintf("there is no unfinished work%s, so nothing to wait for", of)}
 	}
 	others := len(q.Ready(open))
 	text := fmt.Sprintf("nothing%s is free now: %d leased, %d waiting for something", of, leased, len(open)-leased-others)
