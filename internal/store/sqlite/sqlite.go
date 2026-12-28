@@ -73,6 +73,8 @@ func (s *Store) migrate() error {
 	}
 
 	// Idempotent column additions for schema evolution.
+	s.addColumnIfNotExists("sync_remotes", "heads_digest", "TEXT")
+	s.addColumnIfNotExists("sync_remotes", "names_digest", "TEXT")
 	s.addColumnIfNotExists("work_items", "retained_outcome_ref", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_id", "TEXT")
 	s.addColumnIfNotExists("work_items", "lease_generation", "INTEGER DEFAULT 0")
@@ -1181,17 +1183,15 @@ func (s *Store) SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads 
 	}
 	defer tx.Rollback()
 
-	_, err = tx.ExecContext(ctx, `DELETE FROM sync_remote_heads WHERE node_id = ?`, nodeID)
-	if err != nil {
+	// Most of them stay the same from one sync to the next.
+	list := jsonList(append([]domain.EventID{}, heads...))
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM sync_remote_heads WHERE node_id = ? AND event_id NOT IN (SELECT value FROM json_each(?))`, nodeID, list); err != nil {
 		return err
 	}
-
-	for _, h := range heads {
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_remote_heads (node_id, event_id) VALUES (?, ?)`, nodeID, h)
-		if err != nil {
-			return err
-		}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO sync_remote_heads (node_id, event_id) SELECT ?, value FROM json_each(?)`, nodeID, list); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sync_remotes (node_id, last_sync_at) VALUES (?, ?)
@@ -1201,6 +1201,22 @@ func (s *Store) SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads 
 	}
 
 	return tx.Commit()
+}
+
+func (s *Store) GetSyncState(ctx context.Context, nodeID domain.NodeID) (store.SyncState, error) {
+	var state store.SyncState
+	err := s.q.QueryRowContext(ctx,
+		`SELECT COALESCE(heads_digest, ''), COALESCE(names_digest, '') FROM sync_remotes WHERE node_id = ?`, nodeID).Scan(&state.Heads, &state.Names)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return state, err
+}
+
+func (s *Store) SetSyncState(ctx context.Context, nodeID domain.NodeID, state store.SyncState) error {
+	_, err := s.q.ExecContext(ctx,
+		`UPDATE sync_remotes SET heads_digest = ?, names_digest = ? WHERE node_id = ?`, state.Heads, state.Names, nodeID)
+	return err
 }
 
 // GetLastSync returns when this project last synced with a node; zero: never.

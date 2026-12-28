@@ -84,16 +84,23 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 			}
 		}
 	}
-	req, err := engine.BuildSyncRequest(ctx, proj.Config.NodeID, proj.Config.ProjectKey, defaultServerNodeID)
-	if err != nil {
-		return nil, fmt.Errorf("building sync request: %w", err)
-	}
-	if proj.Main != nil {
-		req.ActorID = proj.Main.ActorID
-		req.PublicKey = proj.Main.PublicKey
-		if err := req.SignMeta(proj.Main); err != nil {
-			return nil, fmt.Errorf("signing the project settings: %w", err)
+	newRequest := func() (*dsync.SyncRequest, error) {
+		req, err := engine.BuildSyncRequest(ctx, proj.Config.NodeID, proj.Config.ProjectKey, defaultServerNodeID)
+		if err != nil {
+			return nil, fmt.Errorf("building sync request: %w", err)
 		}
+		if proj.Main != nil {
+			req.ActorID = proj.Main.ActorID
+			req.PublicKey = proj.Main.PublicKey
+			if err := req.SignMeta(proj.Main); err != nil {
+				return nil, fmt.Errorf("signing the project settings: %w", err)
+			}
+		}
+		return req, nil
+	}
+	req, err := newRequest()
+	if err != nil {
+		return nil, err
 	}
 
 	token, err := proj.RemoteToken(serverURL)
@@ -106,6 +113,17 @@ func (w *WorkOps) sync(ctx context.Context, serverURL string, patience time.Dura
 		askCtx, cancel = context.WithTimeout(ctx, patience)
 	}
 	resp, err := client.Sync(askCtx, req)
+	if err == nil && resp.Forgotten {
+		if err := engine.Restart(ctx, defaultServerNodeID, resp); err != nil {
+			cancel()
+			return nil, err
+		}
+		if req, err = newRequest(); err != nil {
+			cancel()
+			return nil, err
+		}
+		resp, err = client.Sync(askCtx, req)
+	}
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("sync failed: %w", err)

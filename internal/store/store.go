@@ -80,9 +80,19 @@ type ActorStore interface {
 	GetActorNames(ctx context.Context) ([]domain.ActorName, error)
 }
 
+// SyncState holds digests of what a sync agreed on. Heads is empty if the next
+// sync has to send everything.
+type SyncState struct {
+	Heads, Names string
+}
+
 type SyncStore interface {
 	GetRemoteHeads(ctx context.Context, nodeID domain.NodeID) ([]domain.EventID, error)
 	SetRemoteHeads(ctx context.Context, nodeID domain.NodeID, heads []domain.EventID) error
+	// GetSyncState returns what the last sync with a node agreed on, and
+	// SetSyncState stores it, after SetRemoteHeads.
+	GetSyncState(ctx context.Context, nodeID domain.NodeID) (SyncState, error)
+	SetSyncState(ctx context.Context, nodeID domain.NodeID, state SyncState) error
 	// GetLastSync returns when heads were last set for the node; zero: never.
 	GetLastSync(ctx context.Context, nodeID domain.NodeID) (time.Time, error)
 	GetSyncRemoteURL(ctx context.Context, nodeID domain.NodeID) (string, error)

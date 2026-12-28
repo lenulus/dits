@@ -461,13 +461,19 @@ POST /api/v1/sync
 4. Update meta if server version > local version
 5. Store server heads
 
-### 8.5 Idempotency
+### 8.5 Short Requests
+
+Heads, shared IDs and names grow with the project, so they aren't sent with every sync. After a sync both sides remember the server's heads, and the response's `state` is a digest of them. The client's next request can then set `agreed`, with digests of those heads and of the shared IDs and names it has, and leave out of `heads` and `actor_names` what the server knows.
+
+The response repeats the digest in `since`. Its `heads` are the new ones only, `heads_removed` those that are no longer heads, and shared IDs and names that the client has are left out. If the server remembers something else, for example because its last response was lost, it changes nothing and answers with `forgotten: true` and all its heads; the client then sends a full request. A request without `agreed` always gets a full response.
+
+### 8.6 Idempotency
 
 Events use `INSERT OR IGNORE` on primary key (event ID). Duplicate events from retries are silently dropped. Sync is safe to retry.
 
 ---
 
-### 8.6 Claims
+### 8.7 Claims
 
 ```
 POST /api/v1/claim

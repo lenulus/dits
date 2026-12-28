@@ -73,6 +73,15 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		return nil, err
 	}
 
+	before, ok, err := e.complete(ctx, &req)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		heads, err := e.db.GetAllHeads(ctx)
+		return &SyncResponse{Forgotten: true, Heads: heads}, err
+	}
+
 	// 0. Register actor if public key provided.
 	if req.ActorID != "" && req.PublicKey != "" {
 		if err := e.registerActor(ctx, req); err != nil {
@@ -170,9 +179,8 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 		return nil, fmt.Errorf("finding missing events: %w", err)
 	}
 
-	// 4. Send every shared ID, not just new ones. A client whose IDs are wrong
-	// or missing (e.g. it lost an earlier response) can then repair itself.
-	// This is proportional to the heads already exchanged on each sync.
+	// 4. The client may need any shared ID, not just new ones, if one of its own
+	// is wrong or missing. shortenResponse takes out those it has.
 	sharedIDs, err := e.db.GetSharedIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading shared IDs: %w", err)
@@ -203,7 +211,7 @@ func (e *Engine) handleSync(ctx context.Context, req SyncRequest) (*SyncResponse
 	if err := e.db.SetRemoteHeads(ctx, req.NodeID, newClientHeads); err != nil {
 		return nil, err
 	}
-
+	shortenResponse(resp, req, before)
 	return resp, nil
 }
 
@@ -404,7 +412,7 @@ func (e *Engine) applySync(ctx context.Context, resp *SyncResponse, serverNodeID
 	}
 
 	// 5. Store server heads.
-	if err := e.db.SetRemoteHeads(ctx, serverNodeID, resp.Heads); err != nil {
+	if err := e.remember(ctx, serverNodeID, resp); err != nil {
 		return nil, err
 	}
 
@@ -447,7 +455,7 @@ func (e *Engine) BuildSyncRequest(ctx context.Context, nodeID domain.NodeID, pro
 		return nil, err
 	}
 
-	return &SyncRequest{
+	req := &SyncRequest{
 		Keys:        keys,
 		Names:       names,
 		NodeID:      nodeID,
@@ -456,7 +464,8 @@ func (e *Engine) BuildSyncRequest(ctx context.Context, nodeID domain.NodeID, pro
 		Events:      eventsToPush,
 		MetaVersion: metaVersion,
 		Meta:        meta,
-	}, nil
+	}
+	return req, e.shorten(ctx, req, serverNodeID, remoteHeads)
 }
 
 // findMissingEvents returns the events up to fromHeads that someone who has
