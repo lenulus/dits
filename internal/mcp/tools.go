@@ -359,7 +359,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 			return w.Start(ctx, id)
 		})
 
-	onItem("dits_work_checkpoint", "Record progress on the current attempt and renew your lease. Check LeaseExpiresAt in the result: the kind's policy may limit renewals.",
+	onItem("dits_work_checkpoint", "Record progress on the current attempt and renew your lease. Renewals are unlimited, unless the kind's lease policy has max_renewals; LeaseExpiresAt in the result says how long you have.",
 		func(ctx context.Context, w *workops.WorkOps, id domain.WorkItemID, req mcp.CallToolRequest) (any, error) {
 			return w.Checkpoint(ctx, id, req.GetString("summary", ""), req.GetFloat("progress", 0))
 		},

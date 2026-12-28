@@ -86,7 +86,9 @@ type LeasePolicy struct {
 	WorkKindSlug       string `json:"work_kind_slug"`
 	DefaultDurationSec int    `json:"default_duration_sec"`
 	MaxDurationSec     int    `json:"max_duration_sec"`
-	MaxRenewals        int    `json:"max_renewals"`
+	// MaxRenewals is 0 if there is no limit. It is left out then, as agents read
+	// "max_renewals": 0 as a ban.
+	MaxRenewals int `json:"max_renewals,omitempty"`
 }
 
 type ReviewPolicy struct {

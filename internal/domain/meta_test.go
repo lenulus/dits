@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -173,4 +175,17 @@ func TestMetaConfig_AddRelationType(t *testing.T) {
 	// Duplicate
 	err = m.AddRelationType(RelationType{Slug: "implements", Name: "Implements"})
 	assert.Error(t, err)
+}
+
+// Agents took "max_renewals": 0 to mean that they could not renew a lease.
+func TestNoRenewalLimitIsLeftOut(t *testing.T) {
+	for limit, want := range map[int]bool{0: false, 10: true} {
+		data, err := json.Marshal(LeasePolicy{WorkKindSlug: "task", MaxRenewals: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(data), "max_renewals"); got != want {
+			t.Errorf("limit %d: %s", limit, data)
+		}
+	}
 }
