@@ -581,13 +581,8 @@ func (w *WorkOps) Close(ctx context.Context, id domain.WorkItemID) (*domain.Work
 			if err != nil {
 				return nil, err
 			}
-			if err := checkApprovals(wi, meta); err != nil {
+			if err := checkClosable(wi, meta); err != nil {
 				return nil, err
-			}
-			if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
-				if err := meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus); err != nil {
-					return nil, err
-				}
 			}
 			wi, err = w.simpleEvent(ctx, id, domain.EventWorkClosed, domain.ClosedPayload{}, false)
 			if err != nil {
@@ -1032,14 +1027,25 @@ func (w *WorkOps) Start(ctx context.Context, id domain.WorkItemID) (*StartResult
 	})
 }
 
-func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary string) (*domain.WorkItem, error) {
-	return shared(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
-		return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
-			wi, err := w.Proj.DB.GetWorkItem(ctx, id)
+// CompleteResult says whether completing an item also closed it.
+type CompleteResult struct {
+	WorkItem *domain.WorkItem
+	// OpenBecause is why the item is not closed, or "" if it is.
+	OpenBecause string
+	// CanClose is whether Close would work now, once the result is accepted.
+	CanClose bool
+}
+
+// Complete ends the attempt and closes the item, unless keepOpen is set or
+// something else has to happen first, such as an approval.
+func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary string, keepOpen bool) (*CompleteResult, error) {
+	return shared(w, ctx, func(ctx context.Context) (*CompleteResult, error) {
+		return locked(w, ctx, func(ctx context.Context) (*CompleteResult, error) {
+			wi, meta, err := w.itemAndMeta(ctx, id)
 			if err != nil {
 				return nil, err
 			}
-			if wi == nil || wi.CurrentAttempt == nil {
+			if wi.CurrentAttempt == nil {
 				return nil, fmt.Errorf("no active attempt; start one first")
 			}
 			wi, err = w.simpleEvent(ctx, id, domain.EventWorkExecutionCompleted,
@@ -1047,8 +1053,64 @@ func (w *WorkOps) Complete(ctx context.Context, id domain.WorkItemID, summary st
 			if err != nil {
 				return nil, err
 			}
-			return w.releaseOwn(ctx, wi, "attempt completed")
+			res := &CompleteResult{OpenBecause: whyNotClose(wi, meta, keepOpen), CanClose: checkClosable(wi, meta) == nil}
+			if res.OpenBecause == "" && wi.Status != domain.ClosedStatus {
+				if wi, err = w.Close(ctx, id); err != nil {
+					return nil, fmt.Errorf("the attempt is completed, but the item could not be closed: %w", err)
+				}
+			}
+			res.WorkItem, err = w.releaseOwn(ctx, wi, "attempt completed")
+			return res, err
 		})
+	})
+}
+
+// whyNotClose says why completed work must not be closed yet, or "".
+func whyNotClose(wi *domain.WorkItem, meta *domain.MetaConfig, keepOpen bool) string {
+	if keepOpen {
+		return "you asked to keep it open"
+	}
+	if required := meta.RequiredReviews(wi.Kind); wi.Approvals() < required {
+		return "its kind needs approval"
+	}
+	for _, r := range wi.Reviews {
+		if r.Verdict == "" {
+			return "a review was requested and has no verdict yet"
+		}
+	}
+	if err := checkClosable(wi, meta); err != nil {
+		return err.Error() + "; give it another status first"
+	}
+	return ""
+}
+
+// checkClosable checks the kind's review policy and workflow.
+func checkClosable(wi *domain.WorkItem, meta *domain.MetaConfig) error {
+	if err := checkApprovals(wi, meta); err != nil {
+		return err
+	}
+	if wf := meta.GetWorkflowForKind(wi.Kind); wf != nil && wf.HasStatus(domain.ClosedStatus) {
+		return meta.ValidateStatusChange(wi.Kind, wi.Status, domain.ClosedStatus)
+	}
+	return nil
+}
+
+// judge records a verdict on an item's work. If that sends completed work back,
+// the item is reopened if it was closed: otherwise nobody would redo it.
+func (w *WorkOps) judge(ctx context.Context, id domain.WorkItemID, etype domain.EventType, payload any) (*domain.WorkItem, error) {
+	return locked(w, ctx, func(ctx context.Context) (*domain.WorkItem, error) {
+		before, err := w.getWorkItem(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		wi, err := w.simpleEvent(ctx, id, etype, payload, false)
+		if err != nil {
+			return nil, err
+		}
+		if before.Status == domain.ClosedStatus && before.CompletedAttempt != nil && wi.CompletedAttempt == nil {
+			return w.Reopen(ctx, id)
+		}
+		return wi, nil
 	})
 }
 
@@ -1191,7 +1253,7 @@ func (w *WorkOps) EvalRequest(ctx context.Context, id domain.WorkItemID, scope, 
 }
 
 func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID, subjectKind, subjectRef, rubricRef, verdict, summary string, metrics json.RawMessage) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkEvalCompleted,
+	return w.judge(ctx, id, domain.EventWorkEvalCompleted,
 		domain.EvalCompletedPayload{
 			EvalID:      domain.EvalID(evalID),
 			SubjectKind: subjectKind,
@@ -1200,7 +1262,7 @@ func (w *WorkOps) EvalComplete(ctx context.Context, id domain.WorkItemID, evalID
 			Verdict:     verdict,
 			Summary:     summary,
 			Metrics:     metrics,
-		}, false)
+		})
 }
 
 func (w *WorkOps) Retain(ctx context.Context, id domain.WorkItemID, subjectKind, subjectRef, reason, evalRef string) (*domain.WorkItem, error) {
@@ -1212,10 +1274,10 @@ func (w *WorkOps) Retain(ctx context.Context, id domain.WorkItemID, subjectKind,
 }
 
 func (w *WorkOps) Discard(ctx context.Context, id domain.WorkItemID, subjectKind, subjectRef, reason string) (*domain.WorkItem, error) {
-	return w.simpleEvent(ctx, id, domain.EventWorkOutcomeDiscarded,
+	return w.judge(ctx, id, domain.EventWorkOutcomeDiscarded,
 		domain.OutcomeDiscardedPayload{
 			SubjectKind: subjectKind, SubjectRef: subjectRef, Reason: reason,
-		}, false)
+		})
 }
 
 // ---------- Decisions on plans, handoffs and reviews ----------
@@ -1314,8 +1376,8 @@ func (w *WorkOps) ReviewComplete(ctx context.Context, id domain.WorkItemID, revi
 	if err != nil {
 		return nil, err
 	}
-	return w.simpleEvent(ctx, id, domain.EventWorkReviewCompleted,
-		domain.ReviewCompletedPayload{ReviewID: domain.ReviewID(ref), Verdict: verdict, Comment: comment}, false)
+	return w.judge(ctx, id, domain.EventWorkReviewCompleted,
+		domain.ReviewCompletedPayload{ReviewID: domain.ReviewID(ref), Verdict: verdict, Comment: comment})
 }
 
 func (w *WorkOps) alreadyLeased(ctx context.Context, wi *domain.WorkItem) error {

@@ -99,14 +99,11 @@ dits work start DEMO-1
 dits work checkpoint DEMO-1 --summary "Unit tests passed" --progress 0.5
 dits work checkpoint DEMO-1 --summary "Integration tests passed" --progress 1.0
 
-# Complete the attempt
+# Complete the attempt: this also closes the item and releases the lease
 dits work complete DEMO-1 --summary "All tests green"
 
 # Or fail it (with retry signal)
 # dits work fail DEMO-1 --error "Timeout on DB connection" --retryable
-
-# Completing releases the lease. Close the item once the result is accepted.
-dits work close DEMO-1
 ```
 
 ## Eval and Outcome Selection

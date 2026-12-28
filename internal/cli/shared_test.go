@@ -107,7 +107,7 @@ func TestServerGrantsLeases(t *testing.T) {
 	c.ok("work", "complete", "ACME-1", "Done")
 	for _, p := range machines {
 		p.ok("sync")
-		if out := p.ok("work", "show", "ACME-1"); !strings.Contains(out, "Completed:") || strings.Contains(out, "Leased by") {
+		if out := p.ok("work", "show", "ACME-1"); !strings.Contains(out, "closed") || strings.Contains(out, "Leased by") {
 			t.Errorf("not the same everywhere: %s", out)
 		}
 	}

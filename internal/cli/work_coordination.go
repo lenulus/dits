@@ -119,12 +119,13 @@ var workStartCmd = &cobra.Command{
 
 var workCompleteCmd = &cobra.Command{
 	Use:        "complete <id>",
-	Short:      "End your attempt as done; the item then awaits review or closing",
-	Long:       "End your attempt as done. The item stays open, and items that depend on it keep waiting, until it is closed. Close it yourself once you have checked the result, unless the project requires approvals for its kind; the output says which. This also releases your lease.",
+	Short:      "Finish an item: end your attempt as done and close it",
+	Long:       "Finish an item: end your attempt as done, close the item so that those waiting for it can start, and release your lease. Do it once the result is checked and in place, such as merged.\n\nThe item stays open if the project requires approvals for its kind, if a review was requested and has no verdict yet, or with --keep-open. The output says what it needs then.",
 	SuggestFor: []string{"done", "finish"},
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		summary, _ := cmd.Flags().GetString("summary")
+		keepOpen, _ := cmd.Flags().GetBool("keep-open")
 		w, err := openWorkOps()
 		if err != nil {
 			return err
@@ -139,15 +140,34 @@ var workCompleteCmd = &cobra.Command{
 		if wi.CurrentAttempt != nil {
 			attemptID = string(*wi.CurrentAttempt)
 		}
-		updated, err := w.Complete(ctx, wi.ID, summary)
+		before, err := w.Queue(ctx)
 		if err != nil {
 			return err
 		}
-		q, err := w.Queue(ctx)
+		res, err := w.Complete(ctx, wi.ID, summary, keepOpen)
 		if err != nil {
 			return err
 		}
-		return report(cmd, wi, map[string]any{"attempt_id": attemptID}, "Completed attempt %s on %s and released the lease\nThe item is still open: %s\n", attemptID, workItemDisplayID(wi), closingAdvice(q, updated))
+		out := map[string]any{"attempt_id": attemptID, "status": res.WorkItem.Status}
+		if res.OpenBecause != "" {
+			q, err := w.Queue(ctx)
+			if err != nil {
+				return err
+			}
+			next := ""
+			if res.CanClose || q.ApprovalsNeeded(res.WorkItem) > 0 {
+				next = "Next: " + closingAdvice(q, res.WorkItem) + "\n"
+			}
+			out["open_because"] = res.OpenBecause
+			return report(cmd, res.WorkItem, out, "Completed attempt %s on %s and released the lease\nThe item stays open: %s\n%s",
+				attemptID, workItemDisplayID(res.WorkItem), res.OpenBecause, next)
+		}
+		freed, err := readyAfter(ctx, w, before)
+		if err != nil {
+			return err
+		}
+		out["now_ready"] = freed
+		return report(cmd, res.WorkItem, out, "Completed and closed %s, and released the lease\n%s", workItemDisplayID(res.WorkItem), nowReady(freed))
 	},
 }
 
@@ -545,6 +565,7 @@ func init() {
 	workLeaseReleaseCmd.Flags().String("reason", "", "Release reason")
 
 	workCompleteCmd.Flags().String("summary", "", "Completion summary")
+	workCompleteCmd.Flags().Bool("keep-open", false, "Do not close the item, because someone has to judge the result first")
 
 	workFailCmd.Flags().String("error", "", "Error message (required)")
 	workFailCmd.Flags().Bool("retryable", false, "The work can be tried again; otherwise it leaves the ready queue until reopened")

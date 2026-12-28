@@ -20,12 +20,13 @@ Follow the `dits-work-loop` skill exactly:
    Checkpoints also renew your lease. Before any step longer than a few
    minutes, extend it with `dits_work_lease_renew`.
 5. Attach every relevant file you produce via `dits_work_attach`.
-6. On success, `dits_work_complete` with a one-paragraph summary. On
+6. On success, `dits_work_complete` with a one-paragraph summary, which also
+   closes the item. On
    retryable failure, `dits_work_fail retryable=true` and consider
    another attempt under the same lease. On non-retryable failure,
    `dits_work_fail retryable=false` and release the lease.
 7. If the work needs grading before it can be retained, complete the
-   attempt, then emit a `dits_work_eval_request` for it and stop. An
+   attempt with `keep_open=true`, then emit a `dits_work_eval_request` for it and stop. An
    attempt left running can't be retried.
 8. Always release the lease before exiting the session.
 

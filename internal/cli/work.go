@@ -25,8 +25,7 @@ To work on an item:
   dits work lease ACME-1                   claim it (see: dits work lease --help)
   dits work start ACME-1                   begin an attempt
   dits work checkpoint ACME-1 "half done"  record progress and renew the lease
-  dits work complete ACME-1 "what I did"   or: dits work fail ACME-1 "why"
-  dits work close ACME-1                   once you have checked the result
+  dits work complete ACME-1 "what I did"   finish and close it; or: dits work fail ACME-1 "why"
   dits sync                                let others see it, if the project has a server`,
 }
 
@@ -408,8 +407,8 @@ var workCommentCmd = &cobra.Command{
 
 var workCloseCmd = &cobra.Command{
 	Use:   "close <id>",
-	Short: "Close an item that is done",
-	Long:  "Close an item that is done, so that items waiting for it can start. Refused if the project requires approvals for its kind and they are missing.",
+	Short: "Close an item without an attempt, or after approval",
+	Long:  "Close an item that is done, so that items waiting for it can start. If you started an attempt, complete closes the item too. Refused if the project requires approvals for its kind and they are missing.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		w, err := openWorkOps()
@@ -437,11 +436,7 @@ var workCloseCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		text := fmt.Sprintf("Closed %s\n", workItemDisplayID(wi))
-		if len(freed) > 0 {
-			text += fmt.Sprintf("Now ready: %s\n", strings.Join(freed, ", "))
-		}
-		return report(cmd, wi, map[string]any{"status": updated.Status, "now_ready": freed}, "%s", text)
+		return report(cmd, wi, map[string]any{"status": updated.Status, "now_ready": freed}, "Closed %s\n%s", workItemDisplayID(wi), nowReady(freed))
 	},
 }
 

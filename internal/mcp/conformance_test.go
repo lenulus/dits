@@ -112,7 +112,7 @@ func TestReadyFilterConformance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("start %s: %v", title, err)
 		}
-		if _, err := w.Complete(ctx, id, "done"); err != nil {
+		if _, err := w.Complete(ctx, id, "done", true); err != nil {
 			t.Fatalf("complete %s: %v", title, err)
 		}
 		if _, err := w.LeaseRelease(ctx, id, "done"); err != nil {

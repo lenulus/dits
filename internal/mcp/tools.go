@@ -535,19 +535,24 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_work_complete",
-		mcp.WithDescription("Complete the current attempt with a summary of what you did, and release the lease. The item leaves the ready queue but is not closed: close it with dits_work_close once the result is checked. A fail/partial eval, discard or reopen returns it."),
+		mcp.WithDescription("Finish an item once the result is checked and in place: complete the current attempt with a summary of what you did, close the item and release the lease. The item stays open if its kind needs approval, a review is pending, or with keep_open; the result says so. A fail/partial eval, discard or reopen returns it to the ready queue."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("summary", mcp.Description("What you did or found, for others to read")),
+		mcp.WithBoolean("keep_open", mcp.Description("Do not close the item, because someone has to judge the result first, as with dits_work_eval_request")),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)
 		if errR != nil {
 			return errR, nil
 		}
-		wi, err := w.Complete(ctx, id, req.GetString("summary", ""))
+		done, err := w.Complete(ctx, id, req.GetString("summary", ""), req.GetBool("keep_open", false))
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(wi)
+		res, err := jsonResult(done.WorkItem)
+		if err == nil && done.OpenBecause != "" {
+			res.Content = append(res.Content, mcp.NewTextContent("The item stays open: "+done.OpenBecause))
+		}
+		return res, err
 	}))
 
 	s.AddTool(newTool("dits_work_fail",
@@ -785,7 +790,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_work_status",
-		mcp.WithDescription("Move a work item to another status of its workflow. To claim an item use dits_work_lease, and to finish it dits_work_complete and dits_work_close."),
+		mcp.WithDescription("Move a work item to another status of its workflow. To claim an item use dits_work_lease, and to finish it dits_work_complete."),
 		mcp.WithString("id", mcp.Required()),
 		mcp.WithString("status", mcp.Description("New status, from the workflow in dits_meta_show"), mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -869,7 +874,7 @@ func registerTools(s *server.MCPServer, cfg Config) {
 	}))
 
 	s.AddTool(newTool("dits_work_close",
-		mcp.WithDescription("Close a work item. Fails if its kind requires approvals (see dits_meta_show) and it doesn't have enough: request one with dits_work_review."),
+		mcp.WithDescription("Close a work item: one without an attempt, or one that dits_work_complete left open. Fails if its kind requires approvals (see dits_meta_show) and it doesn't have enough: request one with dits_work_review."),
 		mcp.WithString("id", mcp.Required()),
 	), withOps(cfg, func(ctx context.Context, w *workops.WorkOps, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, errR, _ := resolveID(ctx, w, req)

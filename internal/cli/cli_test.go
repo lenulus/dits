@@ -403,7 +403,7 @@ func TestCompletedWorkSaysHowItIsClosed(t *testing.T) {
 		p.ok("work", "create", "T", "-k", kind)
 		p.ok("work", "lease", id)
 		p.ok("work", "start", id)
-		out := p.ok("work", "complete", id, "done")
+		out := p.ok("work", "complete", id, "done", "--keep-open")
 		want := []string{"close it: dits work close ACME-1 (no approval needed)", "needs 1 more approval(s) by others"}[i]
 		if !strings.Contains(out, want) || !strings.Contains(p.ok("work", "inbox"), want) {
 			t.Errorf("%s: want %q in %s and in the inbox", kind, want, out)
@@ -446,7 +446,7 @@ func TestInterruptedWorkIsFoundAgain(t *testing.T) {
 		t.Errorf("lease: %s", out)
 	}
 	p.ok("work", "complete", "ACME-1", "Fixed")
-	if out := p.ok("work", "ready"); !strings.Contains(out, "Nothing is ready") {
+	if out := p.ok("work", "ready"); !strings.Contains(out, "every item is finished") {
 		t.Errorf("ready: %s", out)
 	}
 }
@@ -594,4 +594,24 @@ func TestSaysWhenAllIsFinished(t *testing.T) {
 	says("every item is finished (1 in all)", "work", "ready")
 	says("every item is finished (1 in all)", "work", "list")
 	says("No work items found", "work", "list", "--kind", "bug")
+}
+
+func TestCompleteFinishesTheItem(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "First")
+	p.ok("work", "create", "Second", "--depends-on", "ACME-1")
+	p.ok("work", "lease", "ACME-1")
+	p.ok("work", "start", "ACME-1")
+	out := p.ok("work", "complete", "ACME-1", "Done")
+	for _, want := range []string{"Completed and closed ACME-1", "Now ready: ACME-2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %s", want, out)
+		}
+	}
+	if out := p.ok("work", "close", "ACME-1"); !strings.Contains(out, "Already closed") {
+		t.Errorf("close after complete: %s", out)
+	}
+	if out := p.ok("work", "inbox"); !strings.Contains(out, "Nothing is waiting") {
+		t.Errorf("inbox: %s", out)
+	}
 }

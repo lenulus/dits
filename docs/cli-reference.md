@@ -124,6 +124,8 @@ dits work comment <id> <text>
 dits work close <id>
 ```
 
+Closes an item that has no attempt, or that `complete` left open.
+
 ### dits work reopen
 
 ```
@@ -222,10 +224,17 @@ Starts a new execution attempt. Generates a unique AttemptID. Display-order atte
 ### dits work complete
 
 ```
-dits work complete <id> [<summary>]
+dits work complete <id> [<summary>] [--keep-open]
 ```
 
-Completes the current execution attempt and releases your lease. Requires an active attempt. The item leaves the ready queue but stays open: close it when the result is accepted, or use `dits work reopen` to queue it again.
+Finishes an item: completes the current execution attempt, closes the item and releases your lease. Requires an active attempt. Items that waited for it are then ready.
+
+The item stays open, but out of the ready queue, if:
+- its kind requires approvals that it does not have (`dits meta review-policy`), or a requested review has no verdict yet
+- its workflow does not allow closing it from its current status
+- you give `--keep-open`, for example because someone has to evaluate the result first
+
+Then `dits work close` closes it once the result is accepted. `dits work reopen` queues it again, as does a verdict that rejects the work, even if the item is closed.
 
 ### dits work fail
 
@@ -316,7 +325,7 @@ Requests a review of the work item (human judgment).
 dits work review-complete <id> --verdict <approve|request_changes|reject> [--review-id <id>] [--comment <text>]
 ```
 
-Records the reviewer's verdict. `request_changes` and `reject` return completed work to the ready queue. A verdict becomes stale when the item is reopened or another attempt completes. The ID can be left out if only one review is pending.
+Records the reviewer's verdict. `request_changes` and `reject` return completed work to the ready queue, and reopen the item if it was closed. A verdict becomes stale when the item is reopened or another attempt completes. The ID can be left out if only one review is pending.
 
 ### dits work eval-request
 

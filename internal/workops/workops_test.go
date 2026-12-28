@@ -96,12 +96,12 @@ func TestWorkLoop(t *testing.T) {
 	}
 
 	// Complete.
-	completed, err := w.Complete(ctx, id, "done")
+	completed, err := w.Complete(ctx, id, "done", true)
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if len(completed.Attempts) != 1 {
-		t.Fatalf("expected 1 attempt recorded, got %d", len(completed.Attempts))
+	if len(completed.WorkItem.Attempts) != 1 {
+		t.Fatalf("expected 1 attempt recorded, got %d", len(completed.WorkItem.Attempts))
 	}
 
 	// Release lease.
@@ -384,7 +384,7 @@ func TestLeaseRenew_Expired(t *testing.T) {
 	if _, err := w.LeaseRenew(ctx, id, 60); err != nil {
 		t.Fatalf("renew: %v", err)
 	}
-	if _, err := w.Complete(ctx, id, "done"); err != nil {
+	if _, err := w.Complete(ctx, id, "done", true); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 }
@@ -456,7 +456,9 @@ func TestPlanHandoffReviewDecisions(t *testing.T) {
 		if _, err := w.Start(ctx, id); err != nil {
 			t.Fatal(err)
 		}
-		must(w.Complete(ctx, id, ""))
+		if _, err := w.Complete(ctx, id, "", true); err != nil {
+			t.Fatal(err)
+		}
 		must(w.LeaseRelease(ctx, id, ""))
 	}
 	finish()
@@ -667,7 +669,7 @@ func TestRequiredReviews(t *testing.T) {
 		t.Helper()
 		do(w.Lease(ctx, id, false))
 		do(w.Start(ctx, id))
-		do(w.Complete(ctx, id, ""))
+		do(w.Complete(ctx, id, "", true))
 		do(w.LeaseRelease(ctx, id, ""))
 	}
 	review := func(actor domain.ActorID, verdict string) {
@@ -772,10 +774,11 @@ func TestTakingOverInterruptedWork(t *testing.T) {
 	if len(wi.Attempts) != 2 || wi.Attempts[0].Status != "abandoned" || wi.Attempts[1].Status != "running" {
 		t.Errorf("attempts: %+v", wi.Attempts)
 	}
-	wi, err = w.Complete(ctx, id, "done")
+	done, err := w.Complete(ctx, id, "done", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	wi = done.WorkItem
 	if wi.Interrupted() != nil || wi.CompletedAttempt == nil {
 		t.Errorf("the first attempt still counts as interrupted: %+v", wi)
 	}
@@ -812,5 +815,91 @@ func TestDownloadStaysInTheDirectory(t *testing.T) {
 		if filepath.Dir(path) != dir {
 			t.Errorf("%q was saved as %s", name, path)
 		}
+	}
+}
+
+func TestCompleteCloses(t *testing.T) {
+	ctx := context.Background()
+	w := newTestOps(t)
+	meta, err := w.LoadMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.SetRequiredReviews("issue", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Proj.DB.SaveMeta(ctx, meta); err != nil {
+		t.Fatal(err)
+	}
+	var id domain.WorkItemID
+	begin := func(kind string) {
+		t.Helper()
+		res, err := w.CreateWorkItem(ctx, kind, "T", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = res.WorkItem.ID
+	}
+	work := func() {
+		t.Helper()
+		if _, err := w.Lease(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete := func(keepOpen bool, status, because string) {
+		t.Helper()
+		res, err := w.Complete(ctx, id, "done", keepOpen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.WorkItem.Status != status || (because == "") != (res.OpenBecause == "") || !strings.Contains(res.OpenBecause, because) {
+			t.Errorf("want %s because %q, got %s because %q", status, because, res.WorkItem.Status, res.OpenBecause)
+		}
+		if res.WorkItem.LeaseHolder != nil || res.WorkItem.CompletedAttempt == nil {
+			t.Errorf("lease or attempt: %+v", res.WorkItem)
+		}
+	}
+
+	begin("issue")
+	work()
+	complete(false, "open", "needs approval")
+	begin("task")
+	work()
+	complete(true, "open", "keep it open")
+	begin("task")
+	work()
+	if _, err := w.Review(ctx, id, "ok?"); err != nil {
+		t.Fatal(err)
+	}
+	complete(false, "open", "no verdict yet")
+
+	// Rejected work is to be done again, although the item was closed.
+	reject := map[string]func() (*domain.WorkItem, error){
+		"eval": func() (*domain.WorkItem, error) {
+			return w.EvalComplete(ctx, id, "", "work_item", "", "", "fail", "", nil)
+		},
+		"discard": func() (*domain.WorkItem, error) { return w.Discard(ctx, id, "attempt", "", "") },
+		"review": func() (*domain.WorkItem, error) {
+			if _, err := w.Review(ctx, id, "ok?"); err != nil {
+				return nil, err
+			}
+			return w.ReviewComplete(ctx, id, "", "request_changes", "no")
+		},
+	}
+	for name, f := range reject {
+		begin("task")
+		work()
+		complete(false, "closed", "")
+		if wi, err := w.EvalComplete(ctx, id, "", "work_item", "", "", "pass", "", nil); err != nil || wi.Status != "closed" {
+			t.Errorf("a good verdict: %v %+v", err, wi)
+		}
+		if wi, err := f(); err != nil || wi.Status != "open" {
+			t.Errorf("%s: %v %+v", name, err, wi)
+		}
+		work()
+		complete(false, "closed", "")
 	}
 }

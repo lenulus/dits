@@ -34,7 +34,9 @@ work item to completion. Every step maps to a single MCP tool call.
 5. **Attach artifacts.** Any file you produce (logs, diffs, reports)
    should go through `dits_work_attach id=<ID> path=<local-path>`.
 6. **Close out the attempt.**
-   - On success: `dits_work_complete id=<ID> summary="..."`.
+   - On success, once the result is checked and in place (such as merged):
+     `dits_work_complete id=<ID> summary="..."`. This also closes the item,
+     unless it needs approval. Add `keep_open=true` if it needs grading.
    - On failure: `dits_work_fail id=<ID> error="..." retryable=true`.
      Use `retryable=false` only if another attempt can't succeed: the item
      then leaves the ready queue until someone reopens it.
@@ -44,8 +46,8 @@ work item to completion. Every step maps to a single MCP tool call.
    `dits-eval-judge`) will complete it.
 8. **Release the lease if you failed.** Completing or closing releases
    it; after a failure, `dits_work_lease_release id=<ID>` lets others
-   act on the item. Completed work stays out of the ready
-   queue until it is judged `fail`/`partial`, discarded, or reopened.
+   act on the item. Completed work returns to the ready queue only if
+   it is judged `fail`/`partial`, discarded, or reopened.
 
 ## Failure / retry branch
 
@@ -69,5 +71,5 @@ dits_work_checkpoint(id="PROJ-42", summary="built shard 1/4", progress=0.25)
 # ... more work ...
 dits_work_attach(id="PROJ-42", path="/tmp/index-report.json")
 dits_work_complete(id="PROJ-42", summary="index rebuilt, 4 shards")
-dits_work_lease_release(id="PROJ-42")
+# closes the item and releases the lease
 ```

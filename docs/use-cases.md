@@ -29,15 +29,15 @@ dits work checkpoint PROJ-42 --summary "Tests passed" --progress 0.75
 dits work attach PROJ-42 build-log.txt
 
 # Agent completes the attempt
-dits work complete PROJ-42 --summary "Build and test succeeded"
+dits work complete PROJ-42 --summary "Build and test succeeded" --keep-open
 
 # Agent requests a machine eval of its own output
 dits work eval-request PROJ-42 --scope "build quality" --subject-kind artifact --subject sha256:abc123
 # Judge agent (or same agent) completes the eval
 dits work eval-complete PROJ-42 --eval-id evl_01... --verdict pass --summary "All checks green"
 
-# Release the lease
-dits work lease-release PROJ-42
+# The result is good: close the item
+dits work close PROJ-42
 ```
 
 ### Autonomous Retry Loop
@@ -98,8 +98,7 @@ dits work handoff PROJ-44 --to actor_agent_b --context "See finding in PROJ-43"
 dits work lease PROJ-44
 dits work start PROJ-44
 dits work attach PROJ-44 fix.patch
-dits work complete PROJ-44 --summary "Patch applied, query batched"
-dits work lease-release PROJ-44
+dits work complete PROJ-44 --summary "Patch applied, query batched" --keep-open
 
 # Agent C: evaluate the fix
 dits work eval-request PROJ-44 --scope "performance regression check" --subject-kind artifact
@@ -255,11 +254,10 @@ dits work lease PROJ-10
 dits work start PROJ-10
 dits work checkpoint PROJ-10 --summary "Parsed 47 endpoints" --progress 0.5
 dits work attach PROJ-10 api-docs.md
-dits work complete PROJ-10 --summary "Documentation generated for all endpoints"
-dits work lease-release PROJ-10
-
-# Human reviews the output
+dits work complete PROJ-10 --summary "Documentation generated for all endpoints" --keep-open
 dits work review PROJ-10 --scope "Documentation accuracy and completeness"
+
+# Human reviews the output. To require this for a kind: dits meta review-policy set execution 1
 dits work review-complete PROJ-10 --verdict approve --comment "Looks good, merging."
 dits work close PROJ-10
 ```
@@ -286,7 +284,7 @@ dits work link PROJ-12 depends_on PROJ-11
 ```bash
 # Agent executes and self-evaluates
 dits work start PROJ-13
-dits work complete PROJ-13 --summary "Refactored auth module"
+dits work complete PROJ-13 --summary "Refactored auth module" --keep-open
 dits work eval-request PROJ-13 --scope "refactor quality" --subject-kind attempt
 dits work eval-complete PROJ-13 --eval-id evl_04... --verdict fail \
   --summary "Test coverage dropped from 85% to 72%"

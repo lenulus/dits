@@ -810,7 +810,7 @@ CLI commands for the new domain, plus full integration testing.
 **Scope:**
 - `dits work create`, `dits work list`, `dits work show`, `dits work lease`, `dits work lease-release`, `dits work checkpoint`, `dits work complete`, `dits work fail`, `dits work review`, `dits work handoff`
 - `dits work observe`, `dits work evidence`, `dits work finding`, `dits work plan`
-- Note: `complete` and `fail` operate on the current execution attempt, not the work item lifecycle. They emit `work.execution_completed` / `work.execution_failed` against the active attempt.
+- Note: `complete` and `fail` operate on the current execution attempt, not the work item lifecycle. They emit `work.execution_completed` / `work.execution_failed` against the active attempt. Unless approval or a verdict is pending, `complete` then also closes the item, with a separate `work.closed` event.
 - `dits work create --kind=issue` for issue-tracking use cases
 - E2E test: two agents coordinating via leases and checkpoints through server
 - Documentation updates

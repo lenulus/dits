@@ -114,3 +114,11 @@ func groupWorkCommands() {
 		}
 	}
 }
+
+// nowReady is a line that names the items an action made ready, if any.
+func nowReady(freed []string) string {
+	if len(freed) == 0 {
+		return ""
+	}
+	return "Now ready: " + strings.Join(freed, ", ") + "\n"
+}
