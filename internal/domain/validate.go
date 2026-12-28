@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // ValidateEvent checks that an event's references (kinds, labels, statuses, priorities,
@@ -19,7 +20,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if p.Kind != "" && !meta.HasWorkKind(p.Kind) {
-			return fmt.Errorf("unknown work kind %q", p.Kind)
+			return unknownSlug("work kind", p.Kind, meta.WorkKinds, func(k WorkKind) string { return k.Slug })
 		}
 		if p.Status != "" && !meta.HasStatus(p.Status) {
 			return fmt.Errorf("unknown status %q", p.Status)
@@ -40,7 +41,7 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 			return err
 		}
 		if !meta.HasLabel(p.LabelSlug) {
-			return fmt.Errorf("unknown label %q", p.LabelSlug)
+			return unknownSlug("label", p.LabelSlug, meta.Labels, func(l Label) string { return l.Slug })
 		}
 
 	case EventWorkPrioritySet:
@@ -75,10 +76,22 @@ func ValidateEvent(e Event, meta *MetaConfig) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return err
 		}
-		if !meta.HasRelationType(p.RelationType) {
-			return fmt.Errorf("unknown relation type %q", p.RelationType)
+		// A project that defines no relation types allows any.
+		if len(meta.RelationTypes) > 0 && !meta.HasRelationType(p.RelationType) {
+			return unknownSlug("relation type", p.RelationType, meta.RelationTypes, func(r RelationType) string { return r.Slug })
 		}
 	}
 
 	return nil
+}
+
+func unknownSlug[T any](what, got string, known []T, slug func(T) string) error {
+	names := make([]string, len(known))
+	for i, k := range known {
+		names[i] = slug(k)
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("unknown %s %q; this project defines none", what, got)
+	}
+	return fmt.Errorf("unknown %s %q; use one of: %s", what, got, strings.Join(names, ", "))
 }

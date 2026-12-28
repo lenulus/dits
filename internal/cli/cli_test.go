@@ -273,3 +273,25 @@ func TestTextArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusalsSayWhatToDo(t *testing.T) {
+	p := newProject(t)
+	p.ok("work", "create", "-t", "T")
+	for want, args := range map[string][]string{
+		"lease the item first":      {"start", "ACME-1"},
+		"start one first":           {"complete", "ACME-1"},
+		"use one of: blocks,":       {"link", "ACME-1", "nonsense", "ACME-1"},
+		"use one of: task,":         {"create", "-t", "T", "-k", "nonsense"},
+		"use one of: open,":         {"status", "ACME-1", "nonsense"},
+		"this project defines none": {"label-add", "ACME-1", "nonsense"},
+	} {
+		got := p.fails(append([]string{"work"}, args...)...)
+		if !strings.Contains(got, want) || strings.Count(got, "\n") != 1 {
+			t.Errorf("%v: %q, want one line with %q", args, got, want)
+		}
+	}
+	p.dir = t.TempDir()
+	if got := p.fails("work", "list"); !strings.Contains(got, "dits init --project") {
+		t.Errorf("no project: %q", got)
+	}
+}

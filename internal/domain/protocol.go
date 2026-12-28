@@ -95,7 +95,7 @@ func ValidateProtocolFull(e Event, wi *WorkItem, hasEvent EventLookup) error {
 			return fmt.Errorf("cannot start execution: work item does not exist")
 		}
 		if wi.LeaseHolder == nil {
-			return fmt.Errorf("cannot start execution: no active lease")
+			return fmt.Errorf("cannot start execution: no active lease; lease the item first")
 		}
 		if e.ActorID != *wi.LeaseHolder {
 			return fmt.Errorf("cannot start execution: actor %s is not lease holder %s", e.ActorID, *wi.LeaseHolder)
