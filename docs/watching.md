@@ -15,6 +15,6 @@
 
 If the server has an access token (`--token-file`), the pages ask for it once and then keep the browser signed in for 90 days. A signed-in browser can only read. Changing the token signs everybody out.
 
-The pages keep themselves up to date. They show only what has reached the server: what someone did without syncing is not there yet.
+The pages follow what happens: a change shows within about half a second of reaching the server. While you mark text, they hold still. If the server cannot be reached, they say since when. They show only what has reached the server: what someone did without syncing is not there yet.
 
 They cannot change anything. Every change in DITS is signed with the key of whoever makes it, and a browser has none. To act on something, copy its command into a terminal in your project.
